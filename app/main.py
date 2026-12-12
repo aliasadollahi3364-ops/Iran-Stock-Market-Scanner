@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from app.config import get_settings
@@ -16,9 +17,11 @@ from app.scoring import combine_partial_scores
 from app.selection import score_short_term_setup, build_liquidity_candidate_pool, rank_by_horizon
 from app.selection_queue import initialize_selection_queue, start_selection_cycle, get_selection_cycle
 from app.selection_worker import process_selection_batch
+from app.selection_scheduler import selection_scheduler_loop
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
+selection_scheduler_task: asyncio.Task | None = None
 
 
 class WatchlistRequest(BaseModel):
@@ -39,8 +42,10 @@ class PaperTradeRequest(BaseModel):
 
 @app.on_event("startup")
 def startup() -> None:
+    global selection_scheduler_task
     initialize()
     initialize_selection_queue()
+    selection_scheduler_task = asyncio.create_task(selection_scheduler_loop())
     if settings.telegram_enabled:
         start_telegram_command_listener()
         send_telegram(
@@ -48,6 +53,18 @@ def startup() -> None:
             "حالت: آزمایشی؛ معامله واقعی غیرفعال است.\n"
             "حساب دمو با سرمایه مجازی ۲۰ میلیون تومان آماده است."
         )
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    global selection_scheduler_task
+    if selection_scheduler_task is not None:
+        selection_scheduler_task.cancel()
+        try:
+            await selection_scheduler_task
+        except asyncio.CancelledError:
+            pass
+        selection_scheduler_task = None
 
 
 @app.get("/")
