@@ -206,3 +206,62 @@ def score_short_term_setup(
         "signals_created": 0,
         "trading_enabled": False,
     }
+
+
+def build_liquidity_candidate_pool(
+    symbols: list[dict[str, Any]],
+    limit: int = DEFAULT_SELECTION_LIMIT,
+) -> dict[str, Any]:
+    """Build a liquidity-only prefilter from the live market watch, not a buy ranking."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= DEFAULT_SELECTION_LIMIT:
+        raise ValueError("Candidate pool limit must be between 1 and 50")
+    eligible: dict[str, dict[str, Any]] = {}
+    excluded = {"non_common_stock": 0, "invalid_market_data": 0}
+    for row in symbols if isinstance(symbols, list) else []:
+        if not isinstance(row, dict):
+            excluded["invalid_market_data"] += 1
+            continue
+        if row.get("instrument_type") != "common_stock":
+            excluded["non_common_stock"] += 1
+            continue
+        symbol = str(row.get("symbol") or "").strip()
+        try:
+            price = float(row.get("last_price_rial"))
+            volume = float(row.get("volume"))
+            traded_value = float(row.get("traded_value_rial"))
+        except (TypeError, ValueError, OverflowError):
+            excluded["invalid_market_data"] += 1
+            continue
+        if (
+            not symbol or not all(isfinite(value) for value in (price, volume, traded_value))
+            or price <= 0 or volume <= 0 or traded_value <= 0
+        ):
+            excluded["invalid_market_data"] += 1
+            continue
+        candidate = {
+            "symbol": symbol,
+            "name": str(row.get("name") or symbol),
+            "instrument_type": "common_stock",
+            "last_price_rial": price,
+            "volume": int(volume),
+            "traded_value_rial": traded_value,
+            "source": row.get("source") or "TSETMC market watch",
+            "prefilter_metric": "traded_value_rial",
+        }
+        old = eligible.get(symbol)
+        if old is None or candidate["traded_value_rial"] > old["traded_value_rial"]:
+            eligible[symbol] = candidate
+    ranked = sorted(
+        eligible.values(),
+        key=lambda item: (-item["traded_value_rial"], item["symbol"]),
+    )[:limit]
+    return {
+        "status": "liquidity_prefilter_only",
+        "candidate_count": len(ranked),
+        "maximum_candidates": limit,
+        "eligible_common_stocks": len(eligible),
+        "excluded": excluded,
+        "candidates": ranked,
+        "final_selection_ready": False,
+        "note": "These are liquidity prefilter candidates only, not the 50 best stocks and not buy recommendations. Full horizon-specific scores and validated history are required before final ranking.",
+    }
