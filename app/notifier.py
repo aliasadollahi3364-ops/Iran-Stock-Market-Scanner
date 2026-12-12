@@ -108,6 +108,49 @@ def _format_open_signals() -> str:
     return "\n".join(lines)
 
 
+def _format_news() -> str:
+    from app.official_news import get_recent_official_news
+    items = get_recent_official_news(limit=10)["items"]
+    if not items:
+        return "📰 هنوز خبری از منابع پیکربندی‌شده دریافت نشده است."
+    source_labels = {
+        "official_codal_document": "رسمی کدال",
+        "official_supervisor_message": "رسمی پیام ناظر",
+        "media_report_not_official": "گزارش رسانه‌ای؛ غیررسمی",
+        "unverified_source_type": "منبع تأییدنشده",
+    }
+    tone_labels = {
+        "positive_wording": "عبارات مثبت",
+        "negative_wording": "عبارات منفی",
+        "mixed": "متن مختلط",
+        "neutral_or_context_dependent": "نیازمند زمینه",
+        "unclear": "نامشخص",
+    }
+    lines = [f"📰 آخرین خبرها ({len(items)} مورد):"]
+    for item in items[:8]:
+        analysis = item.get("analysis", {})
+        source = source_labels.get(analysis.get("source_label"), "منبع نامشخص")
+        tone = tone_labels.get(analysis.get("tone"), "نامشخص")
+        status = analysis.get("source_status", "")
+        if status == "unconfirmed_claim_reported_by_media":
+            source = "⚠️ ادعای تأییدنشده در رسانه"
+        symbols = ",".join(analysis.get("mentioned_watchlist_symbols", []))
+        categories = ",".join(analysis.get("event_categories", [])[:3])
+        lines.extend([
+            "",
+            f"• {item.get('title', '')[:220]}",
+            f"منبع: {source} | ارزیابی متن: {tone}",
+        ])
+        if symbols:
+            lines.append(f"نمادهای منطبق با واچ‌لیست: {symbols}")
+        if categories:
+            lines.append(f"موضوع: {categories}")
+        if item.get("link"):
+            lines.append(str(item["link"])[:300])
+    lines.append("\nیادآوری: خبر رسانه‌ای اطلاعیه رسمی نیست؛ هیچ خبر به‌تنهایی سیگنال خرید یا فروش ایجاد نمی‌کند.")
+    return "\n".join(lines)[:3900]
+
+
 def _handle_telegram_command(text: str) -> str | None:
     command = text.strip().split()[0].split("@")[0].lower() if text.strip() else ""
     if command in ("/start", "/help"):
@@ -116,7 +159,8 @@ def _handle_telegram_command(text: str) -> str | None:
             "/panel - خلاصه حساب دمو\n"
             "/account - موجودی و دارایی‌ها\n"
             "/watchlist - سهام انتخاب‌شده\n"
-            "/signals - تعداد و جزئیات سیگنال‌های باز"
+            "/signals - تعداد و جزئیات سیگنال‌های باز\n"
+            "/news - آخرین خبرهای رسمی و رسانه‌ای"
         )
     if command in ("/panel", "/account"):
         return _format_demo_panel()
@@ -124,6 +168,8 @@ def _handle_telegram_command(text: str) -> str | None:
         return _format_watchlist()
     if command == "/signals":
         return _format_open_signals()
+    if command == "/news":
+        return _format_news()
     return None
 
 
