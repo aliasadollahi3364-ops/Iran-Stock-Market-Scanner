@@ -90,6 +90,7 @@ def search_latest_statement(symbol: str) -> dict:
         return {"status": "not_found", "symbol": symbol}
     candidates.sort(key=lambda item: str(item.get("PublishDateTime", "")), reverse=True)
     letter = candidates[0]
+    title = _norm(letter.get("Title", ""))
     report_url = urljoin("https://www.codal.ir", str(letter.get("Url", "")))
     parsed = urlparse(report_url)
     if parsed.scheme != "https" or parsed.hostname not in {"codal.ir", "www.codal.ir"}:
