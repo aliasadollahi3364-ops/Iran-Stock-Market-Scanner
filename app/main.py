@@ -177,6 +177,30 @@ def data_check() -> dict:
     }
 
 
+
+@app.get("/intraday-check")
+def intraday_check(
+    symbol: str,
+    date: str,
+    interval_minutes: int = 15,
+) -> dict:
+    """Read-only diagnostic: build intraday candles from TSETMC individual trades."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    try:
+        return TsetmcProvider().get_intraday_candles(
+            symbol=symbol,
+            date_yyyymmdd=date,
+            interval_minutes=interval_minutes,
+        )
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if (
+            "Invalid" in message or "Date must" in message or "Unsupported" in message
+        ) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
 @app.get("/status")
 def status() -> dict:
     return {
