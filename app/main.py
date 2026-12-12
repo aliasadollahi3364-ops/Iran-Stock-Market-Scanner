@@ -3,16 +3,17 @@ from pydantic import BaseModel, Field
 from app.config import get_settings
 from app.storage import (
     initialize, get_demo_account, execute_paper_trade, PaperTradeError,
+    get_watchlist, get_open_signals, add_watchlist_symbol,
 )
 from app.scanner import run_scan
-from app.notifier import send_telegram
+from app.notifier import send_telegram, start_telegram_command_listener
 from app.providers.tsetmc import TsetmcProvider, TsetmcError
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
 
 
-class PaperTradeRequest(BaseModel):
+class WatchlistRequest(BaseModel):\n    symbol: str = Field(min_length=1, max_length=32)\n    name: str = Field(default="", max_length=160)\n    score: int = Field(default=0, ge=0, le=100)\n\n\nclass PaperTradeRequest(BaseModel):
     symbol: str = Field(min_length=1, max_length=32)
     name: str = Field(default="", max_length=160)
     side: str
@@ -58,6 +59,30 @@ def demo_account() -> dict:
         return get_demo_account()
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/watchlist")
+def watchlist() -> dict:
+    items = get_watchlist()
+    return {"count": len(items), "items": items}
+
+
+@app.post("/watchlist")
+def save_watchlist_symbol(request: WatchlistRequest) -> dict:
+    try:
+        return add_watchlist_symbol(request.symbol, request.name, request.score)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/signals")
+def signals() -> dict:
+    items = get_open_signals()
+    return {
+        "count": len(items),
+        "items": items,
+        "note": "Signals remain empty until validated candle data and the signal engine are enabled.",
+    }
 
 
 @app.post("/demo-trade")
