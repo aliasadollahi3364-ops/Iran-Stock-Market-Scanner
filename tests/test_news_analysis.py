@@ -59,6 +59,23 @@ class NewsToneAnalysisTests(unittest.TestCase):
         self.assertIn('production_and_operations', result['event_categories'])
         self.assertEqual(result['explicit_percentages'][0]['value_percent'], 20.0)
         self.assertEqual(result['explicit_percentages'][0]['interpretation'], 'explicit_number_only_direction_and_materiality_not_inferred')
+    def test_media_reports_are_not_mislabeled_as_official(self):
+        result = analyze_news_tone({
+            'source_type': 'media_irna',
+            'title': 'گزارش افزایش فروش شرکت',
+            'summary': '',
+        })
+        self.assertEqual(result['source_label'], 'media_report_not_official')
+        self.assertEqual(result['source_status'], 'media_report_not_official')
+        self.assertFalse(result['trade_signal'])
+
+    def test_explicit_rumor_wording_is_flagged_separately(self):
+        result = analyze_news_tone({
+            'source_type': 'media_mehr',
+            'title': 'شایعه افزایش سود شرکت',
+            'summary': '',
+        })
+        self.assertEqual(result['source_status'], 'unconfirmed_claim_reported_by_media')
     def test_unknown_source_is_not_claimed_official(self):
         result = analyze_news_tone({
             'source_type': 'social',
