@@ -130,6 +130,9 @@ def _format_news() -> str:
     for item in items[:8]:
         analysis = item.get("analysis", {})
         source = source_labels.get(analysis.get("source_label"), "منبع نامشخص")
+        publisher = analysis.get("publisher", "")
+        if publisher:
+            source = f"{publisher} | {source}"
         tone = tone_labels.get(analysis.get("tone"), "نامشخص")
         status = analysis.get("source_status", "")
         if status == "unconfirmed_claim_reported_by_media":
