@@ -560,6 +560,7 @@ class TsetmcProvider:
         tehran_now = datetime.now(ZoneInfo("Asia/Tehran"))
         today = tehran_now.strftime("%Y%m%d")
         current_minute = tehran_now.hour * 60 + tehran_now.minute
+        fifteen_minute: list[dict[str, Any]] = []
         one_hour: list[dict[str, Any]] = []
         four_hour: list[dict[str, Any]] = []
         trades_total = 0
@@ -570,20 +571,31 @@ class TsetmcProvider:
             except TsetmcError:
                 continue
             trades_total += len(trades)
+            bars_15m = self.build_ohlcv(trades, 15)
             bars_1h = self.build_ohlcv(trades, 60)
             bars_4h = self.build_ohlcv(trades, 240)
             if date_value == today:
+                bars_15m = [
+                    bar for bar in bars_15m
+                    if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 15 <= current_minute
+                ]
                 bars_1h = [
                     bar for bar in bars_1h
                     if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= current_minute
                 ]
                 bars_4h = [bar for bar in bars_4h if 780 <= current_minute]
+            fifteen_minute.extend({**bar, "date": date_value} for bar in bars_15m)
             one_hour.extend({**bar, "date": date_value} for bar in bars_1h)
             four_hour.extend({**bar, "date": date_value} for bar in bars_4h)
             if bars_1h:
                 sessions_loaded += 1
+        fifteen_minute.sort(key=lambda item: (item["date"], item["time"]))
         one_hour.sort(key=lambda item: (item["date"], item["time"]))
         four_hour.sort(key=lambda item: (item["date"], item["time"]))
+        if len(fifteen_minute) < 50:
+            raise TsetmcError(
+                f"Only {len(fifteen_minute)} completed real 15m candles were returned; at least 50 are required"
+            )
         if len(one_hour) < 50:
             raise TsetmcError(f"Only {len(one_hour)} completed real 1h candles were returned; at least 50 are required")
         if len(four_hour) < 20:
@@ -596,6 +608,11 @@ class TsetmcProvider:
             "requested_sessions": sessions,
             "sessions_loaded": sessions_loaded,
             "trades_received": trades_total,
+            "fifteen_minute": {
+                "timeframe": "15m",
+                "candles_count": len(fifteen_minute),
+                "candles": fifteen_minute,
+            },
             "one_hour": {"timeframe": "1h", "candles_count": len(one_hour), "candles": one_hour},
             "four_hour": {
                 "timeframe": "4h",
