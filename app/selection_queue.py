@@ -6,6 +6,7 @@ positions, transactions, user watchlists, or trading settings.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -91,7 +92,7 @@ def start_selection_cycle(
             continue
         if (
             not symbol or len(symbol) > 32 or not ins_code.isdecimal()
-            or traded_value <= 0
+            or not math.isfinite(traded_value) or traded_value <= 0
         ):
             continue
         item = {
