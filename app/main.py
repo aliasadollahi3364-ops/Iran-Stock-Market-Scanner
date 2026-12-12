@@ -190,7 +190,6 @@ def universe_check() -> dict:
 
     counts = {
         "common_stock": 0,
-        "preemptive_right": 0,
         "fund_unit": 0,
         "other_instrument": 0,
         "unclassified": 0,
@@ -218,7 +217,7 @@ def universe_check() -> dict:
         "common_stock_sample": common_samples,
         "selection_ready": counts["common_stock"] > 0,
         "note": (
-            "Only explicit yVal=300 rows are classified as common stocks. "
+            "Only explicit yVal=300, 303, and 309 rows are classified as common stocks. "
             "Missing or unknown asset codes are excluded; no name-based guessing."
         ),
     }
