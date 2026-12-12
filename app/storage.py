@@ -89,6 +89,28 @@ def initialize() -> None:
         )
         connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS signals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                side TEXT NOT NULL DEFAULT 'buy',
+                entry_price_rial REAL NOT NULL,
+                stop_loss_rial REAL NOT NULL,
+                target1_rial REAL NOT NULL,
+                target2_rial REAL NOT NULL,
+                target3_rial REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                target1_hit INTEGER NOT NULL DEFAULT 0,
+                target2_hit INTEGER NOT NULL DEFAULT 0,
+                target3_hit INTEGER NOT NULL DEFAULT 0,
+                stop_hit INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS paper_position_tranches (
                 symbol TEXT NOT NULL,
                 tranche INTEGER NOT NULL CHECK (tranche IN (1, 2)),
@@ -272,3 +294,113 @@ def get_demo_account() -> dict:
         "recent_transactions": [dict(row) for row in transactions],
         "real_orders_enabled": False,
     }
+
+
+
+def get_watchlist() -> list[dict]:
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT symbol, name, score, status, updated_at FROM watchlist ORDER BY score DESC, symbol"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_open_signals() -> list[dict]:
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, symbol, name, side, entry_price_rial, stop_loss_rial,
+                   target1_rial, target2_rial, target3_rial,
+                   target1_hit, target2_hit, target3_hit, created_at
+            FROM signals WHERE status = 'open' ORDER BY created_at DESC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def add_watchlist_symbol(symbol: str, name: str = "", score: int = 0) -> dict:
+    symbol = symbol.strip().upper()
+    name = name.strip() or symbol
+    if not symbol or len(symbol) > 32 or not 0 <= score <= 100:
+        raise ValueError("نماد یا امتیاز واچ‌لیست نامعتبر است.")
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO watchlist (symbol, name, score, status, updated_at)
+            VALUES (?, ?, ?, 'monitor', CURRENT_TIMESTAMP)
+            ON CONFLICT(symbol) DO UPDATE SET
+                name=excluded.name, score=excluded.score, updated_at=CURRENT_TIMESTAMP
+            """,
+            (symbol, name, score),
+        )
+    return {"status": "saved", "symbol": symbol, "name": name, "score": score}
+
+
+def evaluate_open_signals(symbol: str, price_rial: float) -> list[dict]:
+    """Update target/stop milestones from a validated live price; caller sends alerts."""
+    if price_rial <= 0:
+        return []
+    events: list[dict] = []
+    symbol = symbol.strip().upper()
+    with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        rows = connection.execute(
+            "SELECT * FROM signals WHERE symbol = ? AND status = 'open'",
+            (symbol,),
+        ).fetchall()
+        for row in rows:
+            event = {"signal_id": row["id"], "symbol": symbol, "price_rial": price_rial}
+            changed = False
+            if row["side"] == "buy":
+                if not row["stop_hit"] and price_rial <= row["stop_loss_rial"]:
+                    connection.execute(
+                        "UPDATE signals SET stop_hit=1, status='stopped', updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                        (row["id"],),
+                    )
+                    event["event"] = "stop_loss"
+                    events.append(event)
+                    continue
+                for n in (1, 2, 3):
+                    key = f"target{n}_hit"
+                    target = row[f"target{n}_rial"]
+                    if not row[key] and price_rial >= target:
+                        connection.execute(
+                            f"UPDATE signals SET {key}=1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                            (row["id"],),
+                        )
+                        event["event"] = f"target{n}"
+                        event["target_rial"] = target
+                        events.append(event.copy())
+                        changed = True
+                if row["target3_hit"] or (changed and price_rial >= row["target3_rial"]):
+                    connection.execute(
+                        "UPDATE signals SET status='target3_reached', updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                        (row["id"],),
+                    )
+            else:
+                if not row["stop_hit"] and price_rial >= row["stop_loss_rial"]:
+                    connection.execute(
+                        "UPDATE signals SET stop_hit=1, status='stopped', updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                        (row["id"],),
+                    )
+                    event["event"] = "stop_loss"
+                    events.append(event)
+                    continue
+                for n in (1, 2, 3):
+                    key = f"target{n}_hit"
+                    target = row[f"target{n}_rial"]
+                    if not row[key] and price_rial <= target:
+                        connection.execute(
+                            f"UPDATE signals SET {key}=1, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                            (row["id"],),
+                        )
+                        event["event"] = f"target{n}"
+                        event["target_rial"] = target
+                        events.append(event.copy())
+                        changed = True
+                if row["target3_hit"] or (changed and price_rial <= row["target3_rial"]):
+                    connection.execute(
+                        "UPDATE signals SET status='target3_reached', updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                        (row["id"],),
+                    )
+    return events
