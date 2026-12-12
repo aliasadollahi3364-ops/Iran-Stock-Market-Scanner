@@ -178,6 +178,52 @@ def data_check() -> dict:
 
 
 
+@app.get("/universe-check")
+def universe_check() -> dict:
+    """Read-only count of TSETMC instruments classified by explicit yVal code."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    try:
+        symbols = TsetmcProvider().get_symbols()
+    except TsetmcError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    counts = {
+        "common_stock": 0,
+        "preemptive_right": 0,
+        "fund_unit": 0,
+        "other_instrument": 0,
+        "unclassified": 0,
+    }
+    for item in symbols:
+        kind = item.get("instrument_type", "unclassified")
+        counts[kind if kind in counts else "unclassified"] += 1
+
+    common_samples = [
+        {
+            "symbol": item["symbol"],
+            "name": item["name"],
+            "asset_type_code": item.get("asset_type_code"),
+            "last_price_rial": item["last_price_rial"],
+            "volume": item["volume"],
+        }
+        for item in symbols
+        if item.get("instrument_type") == "common_stock"
+    ][:10]
+    return {
+        "status": "read_only",
+        "source": "TSETMC",
+        "total_instruments": len(symbols),
+        "counts": counts,
+        "common_stock_sample": common_samples,
+        "selection_ready": counts["common_stock"] > 0,
+        "note": (
+            "Only explicit yVal=300 rows are classified as common stocks. "
+            "Missing or unknown asset codes are excluded; no name-based guessing."
+        ),
+    }
+
+
 @app.get("/intraday-check")
 def intraday_check(
     symbol: str,
