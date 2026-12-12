@@ -144,6 +144,13 @@ def fundamentals_codal_check(symbol: str) -> dict:
         result = fetch_latest_normalized_statement(symbol)
         if result.get("status") != "statement_extracted":
             return {**result, "fundamentals_score": None, "trade_signal": False}
+        if not result.get("period_end") or "unknown" in str(result.get("unit", "")).lower():
+            return {
+                **result,
+                "fundamentals_status": "insufficient_period_or_unit_metadata",
+                "fundamentals_score": None,
+                "trade_signal": False,
+            }
         financials = result["financials"]
         analysis_input = {
             "period_end": result.get("period_end", ""),
