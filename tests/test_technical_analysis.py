@@ -52,12 +52,13 @@ class TechnicalAnalysisTests(unittest.TestCase):
 
 
     def test_detects_real_ohlcv_bullish_order_block(self):
-        rows = []
-        for _ in range(50):
-            rows.append({
+        rows = [
+            {
                 "open": 100.0, "high": 101.0, "low": 99.0,
                 "close": 100.2, "volume": 1000,
-            })
+            }
+            for _ in range(50)
+        ]
         rows.append({
             "open": 100.8, "high": 101.0, "low": 99.5,
             "close": 100.2, "volume": 1000,
@@ -66,11 +67,13 @@ class TechnicalAnalysisTests(unittest.TestCase):
             "open": 100.5, "high": 105.5, "low": 100.0,
             "close": 105.0, "volume": 3000,
         })
-        for _ in range(8):
-            rows.append({
+        rows.extend([
+            {
                 "open": 100.6, "high": 101.0, "low": 100.0,
                 "close": 100.5, "volume": 1100,
-            })
+            }
+            for _ in range(8)
+        ])
         result = analyze_ohlcv(rows)
         self.assertEqual(result["order_block"]["status"], "valid_bullish_order_block")
         self.assertEqual(result["components"]["order_block"], 10)
