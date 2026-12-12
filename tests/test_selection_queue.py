@@ -38,6 +38,7 @@ class SelectionQueueTests(unittest.TestCase):
             _candidate("AAA", 200),
             _candidate("FUND", 999, "fund_unit"),
             _candidate("BAD", 500, ins_code="not-numeric"),
+            _candidate("NAN", float("nan")),
         ]
         started = start_selection_cycle(rows, batch_size=2, db_path=self.db)
         self.assertEqual(started["total_candidates"], 2)
