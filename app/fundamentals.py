@@ -59,7 +59,7 @@ def analyze_fundamentals(current: dict, previous: dict | None = None) -> dict:
         return {"status": "unverified_source", "score": None, "trade_signal": False}
     if not all(str(current.get(key, "")).strip() for key in ("currency", "unit", "statement_basis")):
         return {"status": "missing_comparability_metadata", "score": None, "trade_signal": False}
-    if str(current.get("unit", "")).strip().lower() in {"unknown", "unknown_from_report_html", "unknown_unit"}:
+    if "unknown" in str(current.get("unit", "")).strip().lower():
         return {"status": "unknown_financial_unit", "score": None, "trade_signal": False}
     numeric_fields = (
         "revenue", "gross_profit", "operating_profit", "net_profit",
