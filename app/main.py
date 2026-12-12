@@ -11,6 +11,7 @@ from app.providers.tsetmc import TsetmcProvider, TsetmcError
 from app.timeframes import build_weekly_candles
 from app.technical_analysis import analyze_ohlcv
 from app.flow_analysis import analyze_investor_flow
+from app.scoring import combine_partial_scores
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
@@ -303,6 +304,53 @@ def technical_check(
             "horizon": horizon,
             "timeframe": "weekly",
             "source": "TSETMC daily OHLCV aggregated to weekly",
+            "signals_created": 0,
+            "trading_enabled": False,
+        }
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if ("Invalid" in message or "limit" in message) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+@app.get("/stock-score-check")
+def stock_score_check(symbol: str, horizon: str = "long_term", flow_sessions: int = 20) -> dict:
+    """Read-only complete 100-point score for long-term stocks using real TSETMC data."""
+    if horizon not in ("short_term", "long_term"):
+        raise HTTPException(status_code=400, detail="horizon must be short_term or long_term")
+    if horizon == "short_term":
+        raise HTTPException(
+            status_code=503,
+            detail="Validated multi-session 15-minute OHLCV and matching intraday investor-flow data are not available yet.",
+        )
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    if not 5 <= flow_sessions <= 100:
+        raise HTTPException(status_code=400, detail="flow_sessions must be between 5 and 100")
+    try:
+        provider = TsetmcProvider()
+        daily = provider.get_daily_candles(symbol=symbol, limit=520)
+        weekly = build_weekly_candles(daily["candles"])
+        technical = analyze_ohlcv(weekly)
+        flow_data = provider.get_client_type_history_for_symbol(symbol, flow_sessions)
+        flow_rows = [
+            {"date": item["date"], "individual": item["individual"]}
+            for item in flow_data["history"]
+        ]
+        flow = analyze_investor_flow(flow_rows)
+        combined = combine_partial_scores(technical, flow)
+        return {
+            "symbol": daily["symbol"],
+            "name": daily["name"],
+            "horizon": horizon,
+            "timeframe": "weekly",
+            "technical_source": "TSETMC daily OHLCV aggregated to weekly",
+            "flow_source": flow_data["source"],
+            "weekly_candles_count": len(weekly),
+            "flow_sessions_count": flow_data["sessions_count"],
+            "technical": technical,
+            "investor_flow": flow,
+            **combined,
             "signals_created": 0,
             "trading_enabled": False,
         }
