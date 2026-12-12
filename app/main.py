@@ -9,6 +9,7 @@ from app.scanner import run_scan
 from app.notifier import send_telegram, start_telegram_command_listener
 from app.providers.tsetmc import TsetmcProvider, TsetmcError
 from app.timeframes import build_weekly_candles
+from app.technical_analysis import analyze_ohlcv
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
@@ -268,6 +269,41 @@ def weekly_check(
             "signals_created": 0,
             "trading_enabled": False,
             "note": "Weeks start on Saturday. The last week may be incomplete; only returned daily sessions are included.",
+        }
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if ("Invalid" in message or "limit" in message) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+@app.get("/technical-check")
+def technical_check(
+    symbol: str,
+    horizon: str = "long_term",
+) -> dict:
+    """Read-only OHLCV technical subscore; short-term waits for historical 15m feed."""
+    if horizon not in ("short_term", "long_term"):
+        raise HTTPException(status_code=400, detail="horizon must be short_term or long_term")
+    if horizon == "short_term":
+        raise HTTPException(
+            status_code=503,
+            detail="Validated historical 15-minute candle history is not available yet; no short-term score was generated.",
+        )
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    try:
+        daily = TsetmcProvider().get_daily_candles(symbol=symbol, limit=520)
+        weekly = build_weekly_candles(daily["candles"])
+        result = analyze_ohlcv(weekly)
+        return {
+            **result,
+            "symbol": daily["symbol"],
+            "name": daily["name"],
+            "horizon": horizon,
+            "timeframe": "weekly",
+            "source": "TSETMC daily OHLCV aggregated to weekly",
+            "signals_created": 0,
+            "trading_enabled": False,
         }
     except TsetmcError as exc:
         message = str(exc)
