@@ -7,6 +7,7 @@ class LiquidityCandidatePoolTests(unittest.TestCase):
     def row(self, symbol, value, **overrides):
         result = {
             "symbol": symbol,
+            "ins_code": "123456",
             "name": symbol + " Co",
             "instrument_type": "common_stock",
             "last_price_rial": 1000,
@@ -30,6 +31,7 @@ class LiquidityCandidatePoolTests(unittest.TestCase):
         self.assertEqual(result["excluded"]["non_common_stock"], 1)
         self.assertFalse(result["final_selection_ready"])
         self.assertEqual(result["status"], "liquidity_prefilter_only")
+        self.assertEqual(result["candidates"][0]["ins_code"], "123456")
 
     def test_rejects_missing_zero_and_nonfinite_market_values(self):
         rows = [
