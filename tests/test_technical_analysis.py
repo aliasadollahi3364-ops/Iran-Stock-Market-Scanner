@@ -58,10 +58,10 @@ class TechnicalAnalysisTests(unittest.TestCase):
                 "open": 100.0, "high": 101.0, "low": 99.0,
                 "close": 100.2, "volume": 1000,
             })
-        rows[50] = {
+        rows.append({
             "open": 100.8, "high": 101.0, "low": 99.5,
             "close": 100.2, "volume": 1000,
-        }
+        })
         rows.append({
             "open": 100.5, "high": 105.5, "low": 100.0,
             "close": 105.0, "volume": 3000,
