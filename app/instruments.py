@@ -1,7 +1,7 @@
-"""Conservative TSETMC asset-type classification.
+"""Conservative TSETMC yVal asset-type classification.
 
-Only the documented yVal=300 code is accepted as a common stock.
-Missing or unknown codes are never inferred from ticker/name text.
+Known common-share codes include 300 (TSE), 303 (Fara Bourse),
+and 309 (base market). Unknown codes are never inferred from ticker text.
 """
 from __future__ import annotations
 
@@ -13,12 +13,13 @@ def classify_asset_type(raw_code: object) -> str:
         code = int(str(raw_code).strip())
     except (TypeError, ValueError):
         return "unclassified"
-    if code == 300:
+
+    if code in (300, 303, 309):
         return "common_stock"
-    if code == 301:
-        return "preemptive_right"
     if code == 302:
         return "fund_unit"
+    if code in (301, 304):
+        return "other_instrument"
     return "other_instrument"
 
 
