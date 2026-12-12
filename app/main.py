@@ -820,6 +820,16 @@ def status() -> dict:
         "telegram_enabled": settings.telegram_enabled,
         "scan_interval_minutes": settings.scan_interval_minutes,
         "news_interval_minutes": settings.news_interval_minutes,
+        "official_news_feeds": {
+            "codal_configured": bool(settings.codal_rss_url),
+            "supervisor_configured": bool(settings.supervisor_rss_url),
+            "polling_enabled": bool(settings.codal_rss_url or settings.supervisor_rss_url),
+        },
+        "fundamentals": {
+            "codal_lookup": "manual_read_only_diagnostic",
+            "automated_fundamental_ranking": False,
+            "score_requires_verified_period_unit_and_complete_statement": True,
+        },
         "trading_enabled": False,
         "scanner": run_scan(),
     }
