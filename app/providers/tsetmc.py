@@ -453,6 +453,82 @@ class TsetmcProvider:
             })
         return candles
 
+    def get_intraday_history(
+        self, symbol: str, sessions: int = 10, interval_minutes: int = 15
+    ) -> dict[str, Any]:
+        """Build multi-session intraday candles exclusively from actual TSETMC trades."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        if isinstance(sessions, bool) or not isinstance(sessions, int) or not 3 <= sessions <= 20:
+            raise TsetmcError("Intraday sessions must be between 3 and 20")
+        if interval_minutes not in (5, 15, 30, 60):
+            raise TsetmcError("Unsupported candle interval")
+
+        matches = [
+            item for item in self.get_symbols()
+            if item["symbol"] == symbol.strip()
+            and item.get("instrument_type") == "common_stock"
+        ]
+        if len(matches) != 1:
+            raise TsetmcError("Common-stock symbol was not found uniquely in TSETMC market watch")
+        instrument = matches[0]
+        daily = self.get_daily_history(instrument["ins_code"], limit=260)
+        dates = [item["date"].replace("-", "") for item in daily[-sessions:]]
+        if len(dates) < 3:
+            raise TsetmcError("Fewer than three daily sessions are available for intraday history")
+
+        tehran_now = datetime.now(ZoneInfo("Asia/Tehran"))
+        today = tehran_now.strftime("%Y%m%d")
+        current_minute = tehran_now.hour * 60 + tehran_now.minute
+        all_candles: list[dict[str, Any]] = []
+        trades_total = 0
+        sessions_loaded = 0
+
+        for date_value in dates:
+            try:
+                trades = self.get_intraday_trades(instrument["ins_code"], date_value)
+            except TsetmcError:
+                # A missing trade-history day is not replaced with synthetic candles.
+                continue
+            trades_total += len(trades)
+            candles = self.build_ohlcv(trades, interval_minutes)
+            if date_value == today and current_minute < 12 * 60 + 30:
+                candles = [
+                    candle for candle in candles
+                    if (
+                        int(candle["time"][:2]) * 60
+                        + int(candle["time"][3:])
+                        + interval_minutes
+                    ) <= current_minute
+                ]
+            for candle in candles:
+                all_candles.append({**candle, "date": date_value})
+            if candles:
+                sessions_loaded += 1
+
+        all_candles.sort(key=lambda item: (item["date"], item["time"]))
+        if len(all_candles) < 50:
+            raise TsetmcError(
+                f"Only {len(all_candles)} completed real intraday candles were returned; at least 50 are required"
+            )
+        return {
+            "status": "connected",
+            "source": "TSETMC individual trades aggregated by session",
+            "symbol": instrument["symbol"],
+            "name": instrument["name"],
+            "ins_code": instrument["ins_code"],
+            "interval_minutes": interval_minutes,
+            "requested_sessions": sessions,
+            "sessions_loaded": sessions_loaded,
+            "trades_received": trades_total,
+            "candles_count": len(all_candles),
+            "first_date": all_candles[0]["date"],
+            "last_date": all_candles[-1]["date"],
+            "candles": all_candles,
+            "note": "Only completed candles aggregated from actual trades are included; missing intervals and unavailable sessions are not fabricated.",
+        }
+
     def get_intraday_candles(
         self, symbol: str, date_yyyymmdd: str, interval_minutes: int = 15
     ) -> dict[str, Any]:
