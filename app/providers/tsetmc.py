@@ -4,6 +4,7 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any
+from app.instruments import classify_asset_type
 
 logger = logging.getLogger(__name__)
 
@@ -132,11 +133,14 @@ class TsetmcProvider:
             if last_value <= 0 or close_value <= 0 or volume_value < 0:
                 continue
 
+            asset_type_code = _first(row, "yVal", "yval")
             seen.add(code)
             symbols.append({
                 "ins_code": code,
                 "symbol": symbol,
                 "name": name,
+                "asset_type_code": asset_type_code,
+                "instrument_type": classify_asset_type(asset_type_code),
                 "last_price_rial": last_value,
                 "close_price_rial": close_value,
                 "volume": volume_value,
