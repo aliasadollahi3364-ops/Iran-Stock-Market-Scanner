@@ -26,7 +26,7 @@ class CombinedPartialScoreTests(unittest.TestCase):
         self.assertEqual(result["status"], "complete_score")
         self.assertEqual(result["final_score"], 83)
         self.assertEqual(result["maximum_available_points"], 100)
-        self.assertEqual(result["classification"], "monitor")
+        self.assertEqual(result["classification"], "watchlist_candidate")
         self.assertFalse(result["ranking_enabled"])
         self.assertEqual(result["missing_components"], [])
         self.assertFalse(result["trading_enabled"])
