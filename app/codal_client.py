@@ -181,11 +181,14 @@ def _extract_fields(html: str, sheet: int) -> dict:
     for row in parser.rows:
         if len(row) < 2:
             continue
-        label = _norm(row[0])
+        label_index = next((index for index, cell in enumerate(row[:-1]) if any(_norm(candidate) in _norm(cell) for candidate in [candidate for candidates in FIELD_LABELS.values() for candidate in candidates])), None)
+        if label_index is None:
+            continue
+        label = _norm(row[label_index])
         for field, labels in FIELD_LABELS.items():
             if field in found or not any(_norm(candidate) in label for candidate in labels):
                 continue
-            numbers = [_parse_amount(cell) for cell in row[1:]]
+            numbers = [_parse_amount(cell) for cell in row[label_index + 1:]]
             numbers = [number for number in numbers if number is not None]
             if numbers:
                 found[field] = numbers[0]
