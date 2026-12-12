@@ -17,6 +17,10 @@ from app.news_analysis import analyze_news_tone
 logger = logging.getLogger(__name__)
 USER_AGENT = "IranStockHunter/1.0 (+read-only official disclosure monitor)"
 ALLOWED_HOSTS = {"codal.ir", "www.codal.ir", "tsetmc.com", "www.tsetmc.com"}
+MEDIA_HOSTS = {
+    "irna": {"irna.ir", "www.irna.ir"},
+    "mehr": {"mehrnews.com", "www.mehrnews.com"},
+}
 
 
 def _allowed_feed_url(url: str) -> bool:
@@ -63,7 +67,11 @@ def parse_feed(xml_text: str, source_type: str, source_url: str) -> list[dict]:
             "summary": summary[:4000],
             "link": link[:2000],
             "published_at": published[:120],
-            "classification": "official_disclosure" if source_type == "codal" else "official_supervisor_feed",
+            "classification": (
+                "official_disclosure" if source_type == "codal"
+                else "official_supervisor_feed" if source_type == "supervisor"
+                else "media_report_not_official"
+            ),
         })
     return parsed
 
@@ -86,19 +94,49 @@ def fetch_official_feed(source_type: str, url: str, timeout: int = 10) -> list[d
     return parse_feed(response.text, source_type, url)
 
 
+def fetch_media_feed(source_name: str, url: str, timeout: int = 10) -> list[dict]:
+    allowed = MEDIA_HOSTS.get(source_name)
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not allowed or parsed.scheme != "https" or host not in allowed:
+        raise ValueError("Media feed host does not match its configured source.")
+    response = requests.get(
+        url,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"},
+        timeout=timeout,
+        allow_redirects=False,
+    )
+    status_code = getattr(response, "status_code", 200)
+    if isinstance(status_code, int) and 300 <= status_code < 400:
+        raise ValueError("Media feed redirects are rejected by safety policy.")
+    response.raise_for_status()
+    if len(response.content) > 2_000_000:
+        raise ValueError("Media feed response exceeded the 2 MB safety limit.")
+    return parse_feed(response.text, f"media_{source_name}", url)
+
+
 def poll_configured_official_feeds() -> dict:
     settings = get_settings()
     feeds = [
-        ("codal", settings.codal_rss_url),
-        ("supervisor", settings.supervisor_rss_url),
+        ("official", "codal", settings.codal_rss_url),
+        ("official", "supervisor", settings.supervisor_rss_url),
     ]
+    for configured in str(settings.media_rss_urls or "").split(";"):
+        if "=" not in configured:
+            continue
+        source_name, url = configured.split("=", 1)
+        feeds.append(("media", source_name.strip().lower(), url.strip()))
     fetched = stored = errors = 0
     now = datetime.now(timezone.utc).isoformat()
-    for source_type, url in feeds:
+    for feed_kind, source_type, url in feeds:
         if not url:
             continue
         try:
-            items = fetch_official_feed(source_type, url)
+            items = (
+                fetch_media_feed(source_type, url)
+                if feed_kind == "media"
+                else fetch_official_feed(source_type, url)
+            )
             fetched += len(items)
             with connect() as db:
                 for item in items:
@@ -117,10 +155,11 @@ def poll_configured_official_feeds() -> dict:
                     stored += cursor.rowcount
         except (requests.RequestException, ET.ParseError, ValueError) as exc:
             errors += 1
-            logger.warning("Official %s feed unavailable: %s", source_type, str(exc)[:300])
+            logger.warning("%s %s feed unavailable: %s", feed_kind, source_type, str(exc)[:300])
     return {
         "status": "ok" if errors == 0 else "partial",
-        "configured_feeds": sum(bool(url) for _, url in feeds),
+        "configured_feeds": sum(bool(url) for _, _, url in feeds),
+        "configured_media_feeds": sum(bool(url) for kind, _, url in feeds if kind == "media"),
         "fetched_items": fetched,
         "new_items_stored": stored,
         "feed_errors": errors,
