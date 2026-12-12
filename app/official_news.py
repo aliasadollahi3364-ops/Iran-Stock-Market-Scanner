@@ -75,7 +75,10 @@ def fetch_official_feed(source_type: str, url: str, timeout: int = 10) -> list[d
         url,
         headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"},
         timeout=timeout,
+        allow_redirects=False,
     )
+    if 300 <= response.status_code < 400:
+        raise ValueError("Official feed redirects are rejected by safety policy.")
     response.raise_for_status()
     if len(response.content) > 2_000_000:
         raise ValueError("Official feed response exceeded the 2 MB safety limit.")
