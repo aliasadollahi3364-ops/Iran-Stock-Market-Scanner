@@ -241,6 +241,7 @@ def build_liquidity_candidate_pool(
         candidate = {
             "symbol": symbol,
             "name": str(row.get("name") or symbol),
+            "ins_code": str(row.get("ins_code") or ""),
             "instrument_type": "common_stock",
             "last_price_rial": price,
             "volume": int(volume),
