@@ -22,6 +22,7 @@ class StockScoreEndpointTests(unittest.TestCase):
         }
         self.technical = {
             "status": "partial_technical_analysis",
+            "technical_max_points": 75,
             "components": {
                 "trend": 16,
                 "breakout_pullback": 5,
