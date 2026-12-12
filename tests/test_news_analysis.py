@@ -48,6 +48,17 @@ class NewsToneAnalysisTests(unittest.TestCase):
         }, ['فملی', 'خودرو'])
         self.assertEqual(result['mentioned_watchlist_symbols'], ['فملی'])
 
+    def test_news_is_categorized_by_financial_topic_and_explicit_percent_only(self):
+        result = analyze_news_tone({
+            'source_type': 'codal',
+            'title': 'افزایش ۲۰ درصدی فروش و رشد سود خالص',
+            'summary': 'تولید شرکت نیز افزایش یافته است.',
+        })
+        self.assertIn('sales_and_revenue', result['event_categories'])
+        self.assertIn('profitability', result['event_categories'])
+        self.assertIn('production_and_operations', result['event_categories'])
+        self.assertEqual(result['explicit_percentages'][0]['value_percent'], 20.0)
+        self.assertEqual(result['explicit_percentages'][0]['interpretation'], 'explicit_number_only_direction_and_materiality_not_inferred')
     def test_unknown_source_is_not_claimed_official(self):
         result = analyze_news_tone({
             'source_type': 'social',
