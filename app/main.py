@@ -9,7 +9,7 @@ from app.scanner import run_scan
 from app.notifier import send_telegram, start_telegram_command_listener
 from app.providers.tsetmc import TsetmcProvider, TsetmcError
 from app.timeframes import build_weekly_candles
-from app.technical_analysis import analyze_ohlcv, analyze_daily_range_breakout
+from app.technical_analysis import analyze_ohlcv, analyze_daily_range_breakout, analyze_15m_retest_confirmation
 from app.flow_analysis import analyze_investor_flow
 from app.scoring import combine_partial_scores
 
@@ -335,6 +335,67 @@ def daily_range_check(symbol: str, lookback: int = 20) -> dict:
     except TsetmcError as exc:
         message = str(exc)
         status_code = 400 if ("Invalid" in message or "limit" in message) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+@app.get("/long-term-entry-check")
+def long_term_entry_check(symbol: str, intraday_sessions: int = 10) -> dict:
+    """Read-only D1 breakout/retest plus real 15m entry confirmation."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    if not 3 <= intraday_sessions <= 20:
+        raise HTTPException(status_code=400, detail="intraday_sessions must be between 3 and 20")
+    try:
+        provider = TsetmcProvider()
+        daily = provider.get_daily_candles(symbol=symbol, limit=260)
+        daily_range = analyze_daily_range_breakout(daily["candles"], lookback=20)
+        daily_technical = analyze_ohlcv(daily["candles"])
+        daily_ob = daily_technical.get("order_block")
+        if not daily_range.get("signal_ready"):
+            return {
+                "status": "waiting_for_D1_breakout_and_retest",
+                "symbol": daily["symbol"],
+                "name": daily["name"],
+                "timeframe": "D1 + 15m",
+                "daily_range": daily_range,
+                "daily_order_block": daily_ob,
+                "entry_confirmation": None,
+                "entry_ready": False,
+                "signals_created": 0,
+                "trading_enabled": False,
+            }
+
+        intraday = provider.get_intraday_history(
+            symbol=symbol,
+            sessions=intraday_sessions,
+            interval_minutes=15,
+        )
+        entry = analyze_15m_retest_confirmation(
+            intraday["candles"],
+            daily_range["range_high"],
+        )
+        return {
+            "status": "entry_ready" if entry.get("signal_ready") else "waiting_for_15m_confirmation",
+            "symbol": daily["symbol"],
+            "name": daily["name"],
+            "timeframe": "D1 + 15m",
+            "daily_range": daily_range,
+            "daily_order_block": daily_ob,
+            "intraday_source": intraday["source"],
+            "intraday_sessions_loaded": intraday["sessions_loaded"],
+            "intraday_candles_count": intraday["candles_count"],
+            "entry_confirmation": entry,
+            "entry_ready": bool(entry.get("signal_ready")),
+            "signals_created": 0,
+            "trading_enabled": False,
+            "note": "Entry readiness is a research confirmation only. No Telegram trade signal or order is created by this diagnostic endpoint.",
+        }
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if (
+            "Invalid" in message or "limit" in message or "sessions" in message
+            or "Unsupported" in message
+        ) else 502
         raise HTTPException(status_code=status_code, detail=message) from exc
 
 
