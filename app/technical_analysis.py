@@ -220,7 +220,7 @@ def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
         "status": "partial_technical_analysis",
         "candles_validated": len(rows),
         "technical_points": points,
-        "technical_max_points": 65,
+        "technical_max_points": 75,
         "technical_percent": round(points / 75 * 100, 1),
         "components": components,
         "indicators": {
