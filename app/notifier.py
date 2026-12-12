@@ -59,10 +59,20 @@ def _format_demo_panel() -> str:
         f"بهای تمام‌شده سهام: {invested:,} تومان",
         f"تعداد سهام موجود: {len(account['positions'])}",
         f"سیگنال‌های باز: {len(signals)}",
+    ]
+    if account["positions"]:
+        lines.append("\n📦 دارایی‌های حساب:")
+        for position in account["positions"][:20]:
+            lines.append(
+                f"• {position['symbol']}: {position['quantity']:,} سهم | "
+                f"میانگین {position['average_price_rial']:,.0f} ریال | "
+                f"{'بلندمدت' if position['horizon'] == 'long_term' else 'کوتاه‌مدت'}"
+            )
+    lines.extend([
         "",
         "ℹ️ سود و زیان لحظه‌ای پس از اتصال قیمت معتبر نمایش داده می‌شود.",
         "معامله واقعی: غیرفعال",
-    ]
+    ])
     return "\n".join(lines)
 
 
@@ -154,3 +164,25 @@ def start_telegram_command_listener() -> None:
 
     import time
     threading.Thread(target=poll, name="telegram-panel-listener", daemon=True).start()
+
+
+
+def notify_signal_events(events: list[dict]) -> None:
+    """Send one Telegram alert per newly confirmed target/stop milestone."""
+    labels = {
+        "target1": "تارگت ۱",
+        "target2": "تارگت ۲",
+        "target3": "تارگت ۳",
+        "stop_loss": "حد ضرر",
+    }
+    for event in events:
+        label = labels.get(event.get("event"), "تغییر وضعیت")
+        price = event.get("target_rial", event.get("price_rial", 0))
+        emoji = "🎯" if event.get("event", "").startswith("target") else "🛑"
+        send_telegram(
+            f"{emoji} هشدار شکارچی بورس\n"
+            f"نماد: {event.get('symbol', '-') }\n"
+            f"وضعیت: برخورد به {label}\n"
+            f"قیمت تأییدشده: {price:,.0f} ریال\n"
+            f"شماره سیگنال: {event.get('signal_id', '-')}"
+        )
