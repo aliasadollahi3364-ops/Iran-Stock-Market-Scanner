@@ -48,11 +48,82 @@ def _rsi(closes: list[float], period: int = 14) -> float:
     return 100.0 - (100.0 / (1.0 + relative_strength))
 
 
-def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
-    """Score trend, breakout/retest, relative volume and RSI confirmation.
 
-    Maximum is 65 points. Order flow, buyer strength and order-block structure
-    are intentionally not inferred from OHLCV and remain unscored.
+def _order_block_analysis(rows: list[dict[str, float]]) -> dict[str, Any]:
+    """Detect a conservative bullish OB from a bearish candle before displacement."""
+    if len(rows) < 50:
+        return {"score": None, "status": "insufficient_data"}
+    true_ranges = []
+    for index in range(1, len(rows)):
+        current = rows[index]
+        previous_close = rows[index - 1]["close"]
+        true_ranges.append(max(
+            current["high"] - current["low"],
+            abs(current["high"] - previous_close),
+            abs(current["low"] - previous_close),
+        ))
+    atr = sum(true_ranges[-14:]) / 14 if len(true_ranges) >= 14 else 0.0
+    if atr <= 0:
+        return {"score": None, "status": "insufficient_data"}
+
+    start = max(10, len(rows) - 20)
+    selected = None
+    for impulse_index in range(len(rows) - 1, start - 1, -1):
+        impulse = rows[impulse_index]
+        prior_high = max(row["high"] for row in rows[max(0, impulse_index - 10):impulse_index])
+        if impulse["close"] - impulse["open"] < 1.2 * atr or impulse["close"] <= prior_high:
+            continue
+        origin_index = next(
+            (index for index in range(impulse_index - 1, max(-1, impulse_index - 6), -1)
+             if rows[index]["close"] < rows[index]["open"]),
+            None,
+        )
+        if origin_index is None:
+            continue
+        origin = rows[origin_index]
+        zone_low, zone_high = origin["low"], origin["open"]
+        if zone_high <= zone_low:
+            continue
+        if any(row["close"] < zone_low for row in rows[origin_index + 1:]):
+            continue
+        selected = {
+            "origin_index": origin_index,
+            "impulse_index": impulse_index,
+            "zone_low": zone_low,
+            "zone_high": zone_high,
+        }
+        break
+
+    if selected is None:
+        return {"score": 0, "status": "no_valid_bullish_order_block", "atr14": round(atr, 4)}
+
+    last_close = rows[-1]["close"]
+    low, high = selected["zone_low"], selected["zone_high"]
+    distance = max(0.0, low - last_close, last_close - high)
+    if low <= last_close <= high:
+        score, proximity = 10, "inside_zone"
+    elif distance <= 0.5 * atr:
+        score, proximity = 8, "near_zone"
+    elif distance <= atr:
+        score, proximity = 5, "approaching_zone"
+    else:
+        score, proximity = 0, "far_from_zone"
+    return {
+        "score": score,
+        "status": "valid_bullish_order_block",
+        "zone_low": round(low, 4),
+        "zone_high": round(high, 4),
+        "distance_from_zone": round(distance, 4),
+        "atr14": round(atr, 4),
+        "proximity": proximity,
+        "origin_candle_index": selected["origin_index"],
+        "impulse_candle_index": selected["impulse_index"],
+    }
+
+def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
+    """Score technical structure and a conservative OHLCV-derived bullish OB.
+
+    Maximum is 75 points. Investor flow and buyer strength remain separate inputs.
     """
     rows = _valid_candles(candles if isinstance(candles, list) else [])
     if len(rows) < 50:
@@ -61,12 +132,11 @@ def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
             "candles_validated": len(rows),
             "minimum_candles": 50,
             "technical_points": None,
-            "technical_max_points": 65,
+            "technical_max_points": 75,
             "technical_percent": None,
             "missing_components": [
                 "real_money_flow",
                 "buyer_strength",
-                "order_block",
             ],
             "signals_created": 0,
             "trading_enabled": False,
@@ -122,13 +192,15 @@ def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
     else:
         rsi_points = 0
 
+    order_block = _order_block_analysis(rows)
     components = {
         "trend": trend,
         "breakout_pullback": breakout,
         "relative_volume": volume_points,
         "rsi_confirmation": rsi_points,
+        "order_block": order_block["score"],
     }
-    points = sum(components.values())
+    points = sum(value for value in components.values() if value is not None)
     reasons = []
     if trend >= 16:
         reasons.append("روند قیمت و میانگین‌های ۲۰ و ۵۰ دوره‌ای صعودی است")
@@ -149,7 +221,7 @@ def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
         "candles_validated": len(rows),
         "technical_points": points,
         "technical_max_points": 65,
-        "technical_percent": round(points / 65 * 100, 1),
+        "technical_percent": round(points / 75 * 100, 1),
         "components": components,
         "indicators": {
             "sma20": round(sma20, 4),
@@ -159,14 +231,14 @@ def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
             "previous_20_period_high": round(previous_high, 4),
         },
         "reasons": reasons,
+        "order_block": order_block,
         "missing_components": [
             "real_money_flow",
             "buyer_strength",
-            "order_block",
         ],
         "note": (
-            "This is an OHLCV-only technical subscore, not a final 0-100 stock rating. "
-            "Unavailable order-flow and order-block inputs are not guessed."
+            "This is a 75-point technical subscore. Investor-flow inputs are separate; "
+            "a missing or invalid order-block calculation is never replaced with guessed points."
         ),
         "signals_created": 0,
         "trading_enabled": False,
