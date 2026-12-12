@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     news_interval_minutes: int = 5
     codal_rss_url: str = ""
     supervisor_rss_url: str = ""
+    media_rss_urls: str = "irna=https://www.irna.ir/rss/tp/20;mehr=https://www.mehrnews.com/rss/tp/25"
 
     model_config = SettingsConfigDict(
         env_file=".env",
