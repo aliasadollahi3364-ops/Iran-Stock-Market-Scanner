@@ -129,3 +129,80 @@ def rank_by_horizon(
         "trading_enabled": False,
         "note": "One shared cap applies across both horizons. A symbol may appear in both lists but counts once. Only complete scores from validated common stocks are ranked.",
     }
+
+
+def score_short_term_setup(
+    four_hour: dict[str, Any],
+    one_hour: dict[str, Any],
+    entry_15m: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Score 4h/1h bullish OB quality, zone alignment, and closed 15m confirmation."""
+    four = four_hour.get("bullish") if isinstance(four_hour, dict) else None
+    one = one_hour.get("bullish") if isinstance(one_hour, dict) else None
+    if not (
+        isinstance(four, dict) and four.get("status") == "valid_bullish_order_block"
+        and isinstance(one, dict) and one.get("status") == "valid_bullish_order_block"
+    ):
+        return {
+            "status": "insufficient_data",
+            "final_score": None,
+            "ranking_enabled": False,
+            "reason": "both valid 4h and 1h bullish order blocks are required",
+        }
+    try:
+        four_quality = float(four["quality_score"])
+        one_quality = float(one["quality_score"])
+        four_low, four_high = float(four["zone_low"]), float(four["zone_high"])
+        one_low, one_high = float(one["zone_low"]), float(one["zone_high"])
+        four_atr = float(four_hour["atr14"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return {
+            "status": "insufficient_data",
+            "final_score": None,
+            "ranking_enabled": False,
+            "reason": "order-block quality, zone, or ATR data is missing",
+        }
+    if (
+        not all(isfinite(x) for x in (four_quality, one_quality, four_low, four_high, one_low, one_high, four_atr))
+        or not (0 <= four_quality <= 10 and 0 <= one_quality <= 10)
+        or min(four_low, one_low, four_atr) <= 0
+        or four_high <= four_low or one_high <= one_low
+    ):
+        return {
+            "status": "insufficient_data",
+            "final_score": None,
+            "ranking_enabled": False,
+            "reason": "order-block values are invalid",
+        }
+    gap = max(0.0, max(four_low, one_low) - min(four_high, one_high))
+    aligned = (
+        max(four_low, one_low) <= min(four_high, one_high)
+        or gap <= 0.5 * four_atr
+    )
+    confirmed = isinstance(entry_15m, dict) and entry_15m.get("signal_ready") is True
+    components = {
+        "four_hour_order_block": round(four_quality * 2.5),
+        "one_hour_order_block": round(one_quality * 2.5),
+        "four_hour_one_hour_confluence": 25 if aligned else 0,
+        "fifteen_minute_confirmation": 25 if confirmed else 0,
+    }
+    score = sum(components.values())
+    reasons = [
+        f"کیفیت اردربلاک ۴ساعته: {four_quality:g} از ۱۰",
+        f"کیفیت اردربلاک یک‌ساعته: {one_quality:g} از ۱۰",
+        "هم‌راستایی محدوده‌های ۴ساعته و یک‌ساعته تأیید شد" if aligned else "محدوده‌های ۴ساعته و یک‌ساعته هم‌راستا نیستند",
+        "تأیید کندل بسته‌شده ۱۵دقیقه‌ای دریافت شد" if confirmed else "هنوز تأیید ورود ۱۵دقیقه‌ای دریافت نشده است",
+    ]
+    return {
+        "status": "complete_score",
+        "horizon": "short_term",
+        "final_score": score,
+        "maximum_available_points": 100,
+        "classification": "entry_confirmed" if aligned and confirmed else "watchlist_candidate" if score >= 70 else "monitor" if score >= 55 else "discard",
+        "components": components,
+        "entry_ready": aligned and confirmed,
+        "reasons": reasons,
+        "ranking_enabled": True,
+        "signals_created": 0,
+        "trading_enabled": False,
+    }
