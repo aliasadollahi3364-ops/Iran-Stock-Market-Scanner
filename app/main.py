@@ -123,7 +123,7 @@ def save_watchlist_symbol(request: WatchlistRequest) -> dict:
 
 @app.get("/news")
 def official_news(limit: int = 50) -> dict:
-    """Read-only latest Codal and supervisor feed items."""
+    """Read-only latest official disclosures and Persian media reports."""
     try:
         return get_recent_official_news(limit=limit)
     except ValueError as exc:
@@ -132,9 +132,9 @@ def official_news(limit: int = 50) -> dict:
 
 @app.post("/news/poll")
 def poll_official_news() -> dict:
-    """Manually poll only explicitly configured official feeds."""
-    if not settings.codal_rss_url and not settings.supervisor_rss_url:
-        raise HTTPException(status_code=503, detail="No official RSS feed URLs are configured")
+    """Manually poll configured official and allowlisted media feeds."""
+    if not settings.codal_rss_url and not settings.supervisor_rss_url and not settings.media_rss_urls:
+        raise HTTPException(status_code=503, detail="No RSS feed URLs are configured")
     return poll_configured_official_feeds()
 
 @app.get("/fundamentals/codal-check")
@@ -823,7 +823,12 @@ def status() -> dict:
         "official_news_feeds": {
             "codal_configured": bool(settings.codal_rss_url),
             "supervisor_configured": bool(settings.supervisor_rss_url),
-            "polling_enabled": bool(settings.codal_rss_url or settings.supervisor_rss_url),
+            "media_feeds_configured": sum(
+                1 for item in str(settings.media_rss_urls or "").split(";") if "=" in item
+            ),
+            "polling_enabled": bool(
+                settings.codal_rss_url or settings.supervisor_rss_url or settings.media_rss_urls
+            ),
         },
         "fundamentals": {
             "codal_lookup": "manual_read_only_diagnostic",
