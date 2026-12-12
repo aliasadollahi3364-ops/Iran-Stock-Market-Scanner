@@ -249,6 +249,71 @@ def analyze_daily_range_breakout(
     }
 
 
+
+def analyze_15m_retest_confirmation(
+    candles: list[dict[str, Any]],
+    level: float,
+) -> dict[str, Any]:
+    """Confirm a 15m bullish reaction at a previously validated D1 breakout level."""
+    rows = _valid_candles(candles if isinstance(candles, list) else [])
+    try:
+        price_level = float(level)
+    except (TypeError, ValueError, OverflowError):
+        price_level = 0.0
+    if not isfinite(price_level) or price_level <= 0:
+        return {"status": "invalid_level", "signal_ready": False, "score": None}
+    if len(rows) < 3:
+        return {
+            "status": "insufficient_data",
+            "candles_validated": len(rows),
+            "minimum_candles": 3,
+            "signal_ready": False,
+            "score": None,
+        }
+
+    last = rows[-1]
+    previous = rows[-2]
+    tolerance = price_level * 0.0025
+    touched_level = (
+        last["low"] <= price_level + tolerance
+        and last["low"] >= price_level - tolerance
+    )
+    bullish_reclaim = last["close"] > last["open"] and last["close"] >= price_level
+    took_previous_high = last["close"] > previous["high"]
+
+    if last["close"] < price_level - tolerance:
+        status = "15m_level_lost_wait"
+    elif touched_level and bullish_reclaim and took_previous_high:
+        return {
+            "status": "15m_retest_confirmed",
+            "score": 10,
+            "signal_ready": True,
+            "reference_level": round(price_level, 4),
+            "retest_low": round(last["low"], 4),
+            "confirmation_close": round(last["close"], 4),
+            "tolerance": round(tolerance, 4),
+            "confirmation": "15m candle touched the D1 breakout level, closed bullish above it, and closed above the previous 15m high",
+            "signals_created": 0,
+            "trading_enabled": False,
+        }
+    elif last["low"] > price_level + tolerance:
+        status = "15m_waiting_for_retest"
+    else:
+        status = "15m_retest_not_confirmed"
+
+    return {
+        "status": status,
+        "score": 0,
+        "signal_ready": False,
+        "reference_level": round(price_level, 4),
+        "last_low": round(last["low"], 4),
+        "last_close": round(last["close"], 4),
+        "tolerance": round(tolerance, 4),
+        "signals_created": 0,
+        "trading_enabled": False,
+    }
+
+
 def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
     """Score technical structure and a conservative OHLCV-derived bullish OB.
 
