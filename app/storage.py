@@ -87,6 +87,16 @@ def initialize() -> None:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS paper_position_tranches (
+                symbol TEXT NOT NULL,
+                tranche INTEGER NOT NULL CHECK (tranche IN (1, 2)),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (symbol, tranche)
+            )
+            """
+        )
 
 
 def execute_paper_trade(
@@ -133,6 +143,28 @@ def execute_paper_trade(
         ).fetchone()
 
         if side == "buy":
+            if horizon == "long_term":
+                if tranche == 1:
+                    if position is not None:
+                        raise PaperTradeError("پله اول فقط برای شروع موقعیت جدید مجاز است؛ موقعیت فعلی هنوز باز است.")
+                    connection.execute(
+                        "DELETE FROM paper_position_tranches WHERE symbol = ?", (symbol,)
+                    )
+                elif tranche == 2:
+                    if position is None or position["horizon"] != "long_term":
+                        raise PaperTradeError("برای ثبت پله دوم، ابتدا باید پله اول خرید بلندمدت باز باشد.")
+                    first = connection.execute(
+                        "SELECT 1 FROM paper_position_tranches WHERE symbol = ? AND tranche = 1",
+                        (symbol,),
+                    ).fetchone()
+                    second = connection.execute(
+                        "SELECT 1 FROM paper_position_tranches WHERE symbol = ? AND tranche = 2",
+                        (symbol,),
+                    ).fetchone()
+                    if first is None:
+                        raise PaperTradeError("ثبت پله دوم بدون ثبت پله اول مجاز نیست.")
+                    if second is not None:
+                        raise PaperTradeError("پله دوم این موقعیت قبلاً ثبت شده است.")
             if amount_toman > account["cash_balance_toman"]:
                 raise PaperTradeError("موجودی نقد حساب دمو کافی نیست.")
             old_qty = position["quantity"] if position else 0
@@ -156,6 +188,11 @@ def execute_paper_trade(
                 """,
                 (symbol, name, new_qty, new_avg, horizon),
             )
+            if horizon == "long_term":
+                connection.execute(
+                    "INSERT INTO paper_position_tranches (symbol, tranche) VALUES (?, ?)",
+                    (symbol, tranche),
+                )
             connection.execute(
                 "UPDATE paper_accounts SET cash_balance_toman = cash_balance_toman - ? WHERE id = 1",
                 (amount_toman,),
@@ -166,6 +203,7 @@ def execute_paper_trade(
             remaining = position["quantity"] - quantity
             if remaining == 0:
                 connection.execute("DELETE FROM paper_positions WHERE symbol = ?", (symbol,))
+                connection.execute("DELETE FROM paper_position_tranches WHERE symbol = ?", (symbol,))
             else:
                 connection.execute(
                     "UPDATE paper_positions SET quantity = ?, updated_at=CURRENT_TIMESTAMP WHERE symbol = ?",
