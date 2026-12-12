@@ -26,6 +26,31 @@ def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+
+EVENT_CATEGORIES = {
+    "sales_and_revenue": ("فروش", "درآمد عملیاتی", "نرخ فروش", "مقدار فروش"),
+    "profitability": ("سود خالص", "سود عملیاتی", "سود ناخالص", "زیان"),
+    "production_and_operations": ("تولید", "ظرفیت تولید", "توقف تولید", "بهره برداری"),
+    "debt_and_liquidity": ("بدهی", "تسهیلات", "جریان نقد", "مطالبات", "پرداخت"),
+    "contracts_and_exports": ("قرارداد", "صادرات", "مناقصه", "سفارش"),
+    "regulatory_and_governance": ("مجوز", "تعلیق", "توقف نماد", "مدیرعامل", "هیئت مدیره"),
+    "capital_and_dividend": ("افزایش سرمایه", "سود نقدی", "تقسیم سود", "حق تقدم"),
+}
+
+
+def _extract_explicit_percentages(body: str) -> list[dict]:
+    digits = body.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    results = []
+    for match in re.finditer(r"(?<![\\w.])([+-]?\\d+(?:[.,]\\d+)?)\\s*(?:درصد|٪|%)", digits):
+        start, end = match.span()
+        results.append({
+            "value_percent": float(match.group(1).replace(",", ".")),
+            "text": digits[max(0, start - 35):min(len(digits), end + 35)],
+            "interpretation": "explicit_number_only_direction_and_materiality_not_inferred",
+        })
+    return results
+
+
 def analyze_news_tone(item: dict, watchlist_symbols: list[str] | None = None) -> dict:
     """Tag wording only. Official publication does not prove economic impact."""
     title = _normalize(item.get("title", ""))
@@ -45,6 +70,11 @@ def analyze_news_tone(item: dict, watchlist_symbols: list[str] | None = None) ->
     else:
         tone = "unclear"
     hits = len(positive) + len(negative)
+    event_categories = [
+        category for category, phrases in EVENT_CATEGORIES.items()
+        if any(_normalize(phrase) in body for phrase in phrases)
+    ]
+    explicit_percentages = _extract_explicit_percentages(body)
     confidence = "medium" if hits >= 2 and not (positive and negative) else "low"
     symbols = []
     for symbol in watchlist_symbols or []:
@@ -66,6 +96,8 @@ def analyze_news_tone(item: dict, watchlist_symbols: list[str] | None = None) ->
         "positive_phrases": positive,
         "negative_phrases": negative,
         "context_dependent_phrases": ambiguous,
+        "event_categories": event_categories,
+        "explicit_percentages": explicit_percentages,
         "mentioned_watchlist_symbols": symbols,
         "economic_impact": "unknown_requires_company_financial_context",
         "trade_signal": False,
