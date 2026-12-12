@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""
     scan_interval_minutes: int = 15
     news_interval_minutes: int = 5
+    codal_rss_url: str = ""
+    supervisor_rss_url: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
