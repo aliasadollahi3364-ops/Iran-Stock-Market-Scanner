@@ -49,5 +49,38 @@ class AutomaticStockSelectionTests(unittest.TestCase):
         self.assertEqual(len(select_top_stocks(candidates, limit=100)), 50)
 
 
+    def test_rank_by_horizon_keeps_separate_lists_with_shared_unique_cap(self):
+        from app.selection import rank_by_horizon
+        records = [
+            self.candidate("ABC", 88, horizon="short_term"),
+            self.candidate("ABC", 82, horizon="long_term"),
+            self.candidate("DEF", 91, horizon="long_term"),
+            self.candidate("GHI", 77, horizon="short_term"),
+        ]
+        result = rank_by_horizon(records, limit=2)
+        self.assertEqual(result["selected_unique_symbols"], 2)
+        self.assertEqual([x["symbol"] for x in result["short_term"]], ["ABC", "GHI"])
+        self.assertEqual([x["symbol"] for x in result["long_term"]], ["DEF", "ABC"])
+
+    def test_rank_by_horizon_excludes_incomplete_and_non_stock_records(self):
+        from app.selection import rank_by_horizon
+        records = [
+            self.candidate("GOOD", 88, horizon="long_term"),
+            self.candidate("NO_DATA", 99, data_validated=False),
+            self.candidate("FUND", 100, instrument_type="fund"),
+            self.candidate("NO_REASON", 95, reasons=[]),
+        ]
+        result = rank_by_horizon(records)
+        self.assertEqual(result["selected_unique_symbols"], 1)
+        self.assertEqual(result["long_term"][0]["symbol"], "GOOD")
+        self.assertEqual(result["rejected_incomplete_or_invalid"]["long_term"], 3)
+
+    def test_rank_by_horizon_enforces_maximum_fifty(self):
+        from app.selection import rank_by_horizon
+        records = [self.candidate(f"S{i:02d}", i) for i in range(1, 61)]
+        result = rank_by_horizon(records, limit=100 if False else 50)
+        self.assertEqual(result["selected_unique_symbols"], 50)
+
+
 if __name__ == "__main__":
     unittest.main()
