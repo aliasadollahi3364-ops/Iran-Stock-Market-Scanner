@@ -34,12 +34,17 @@ def _valid_candles(candles: list[dict[str, Any]]) -> list[dict[str, float]]:
 
 def _rsi(closes: list[float], period: int = 14) -> float:
     changes = [closes[index] - closes[index - 1] for index in range(1, len(closes))]
-    recent = changes[-period:]
-    gains = sum(max(change, 0.0) for change in recent) / period
-    losses = sum(max(-change, 0.0) for change in recent) / period
-    if losses == 0:
-        return 100.0 if gains > 0 else 50.0
-    relative_strength = gains / losses
+    if len(changes) < period:
+        raise ValueError("Not enough closes for RSI")
+    initial = changes[:period]
+    average_gain = sum(max(change, 0.0) for change in initial) / period
+    average_loss = sum(max(-change, 0.0) for change in initial) / period
+    for change in changes[period:]:
+        average_gain = (average_gain * (period - 1) + max(change, 0.0)) / period
+        average_loss = (average_loss * (period - 1) + max(-change, 0.0)) / period
+    if average_loss == 0:
+        return 100.0 if average_gain > 0 else 50.0
+    relative_strength = average_gain / average_loss
     return 100.0 - (100.0 / (1.0 + relative_strength))
 
 
