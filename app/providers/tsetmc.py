@@ -293,6 +293,74 @@ class TsetmcProvider:
             "source": "TSETMC ClientType history",
         }
 
+    def get_client_type_series(self, ins_code: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Fetch validated multi-session individual/legal flow history."""
+        if not str(ins_code).isdecimal():
+            raise TsetmcError("Invalid TSETMC instrument code")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 5 <= limit <= 100:
+            raise TsetmcError("Client-type history limit must be between 5 and 100")
+
+        data = self._get_json(
+            f"https://cdn.tsetmc.com/api/ClientType/GetClientTypeHistory/{ins_code}"
+        )
+        rows = data.get("clientType")
+        if not isinstance(rows, list):
+            raise TsetmcError("TSETMC client-type history list is missing")
+
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            raw_date = _first(row, "recDate", "dEven")
+            try:
+                date_value = str(int(raw_date))
+                from datetime import datetime
+                datetime.strptime(date_value, "%Y%m%d")
+                item: dict[str, Any] = {"date": date_value}
+                for group, suffix in (("individual", "I"), ("legal", "N")):
+                    values: dict[str, int] = {}
+                    for side in ("buy", "sell"):
+                        for field, api_field in (
+                            ("volume", f"{side}_{suffix}_Volume"),
+                            ("value_rial", f"{side}_{suffix}_Value"),
+                            ("count", f"{side}_{suffix}_Count"),
+                        ):
+                            value = int(float(row[api_field]))
+                            if value < 0:
+                                raise ValueError("negative client-type value")
+                            values[f"{side}_{field}"] = value
+                    item[group] = values
+                result.append(item)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+
+        # Keep the last row per date, then return the most recent sessions.
+        by_date = {item["date"]: item for item in result}
+        ordered = [by_date[key] for key in sorted(by_date)]
+        if len(ordered) < 5:
+            raise TsetmcError("Fewer than five valid client-type sessions were returned")
+        return ordered[-limit:]
+
+    def get_client_type_history_for_symbol(self, symbol: str, limit: int = 20) -> dict[str, Any]:
+        """Resolve one common stock and return its recent daily client-type series."""
+        matches = [
+            item for item in self.get_symbols()
+            if item["symbol"] == symbol.strip()
+            and item.get("instrument_type") == "common_stock"
+        ]
+        if len(matches) != 1:
+            raise TsetmcError("Common-stock symbol was not found uniquely in TSETMC market watch")
+        instrument = matches[0]
+        history = self.get_client_type_series(instrument["ins_code"], limit)
+        return {
+            "symbol": instrument["symbol"],
+            "name": instrument["name"],
+            "ins_code": instrument["ins_code"],
+            "sessions_count": len(history),
+            "history": history,
+            "source": "TSETMC ClientType history",
+        }
+
     def get_client_type(self, symbol: str, date_yyyymmdd: str) -> dict[str, Any]:
         """Resolve one common stock and return its daily individual/legal flows."""
         matches = [
