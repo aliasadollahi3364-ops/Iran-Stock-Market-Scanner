@@ -41,7 +41,7 @@ EVENT_CATEGORIES = {
 def _extract_explicit_percentages(body: str) -> list[dict]:
     digits = body.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
     results = []
-    for match in re.finditer(r"(?<![\\w.])([+-]?\\d+(?:[.,]\\d+)?)\\s*(?:درصد|٪|%)", digits):
+    for match in re.finditer(r"(?<![\w.])([+-]?\d+(?:[.,]\d+)?)\s*(?:درصد|٪|%)", digits):
         start, end = match.span()
         results.append({
             "value_percent": float(match.group(1).replace(",", ".")),
