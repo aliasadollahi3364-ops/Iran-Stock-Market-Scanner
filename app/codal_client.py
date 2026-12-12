@@ -266,7 +266,7 @@ def fetch_latest_normalized_statement(symbol: str) -> dict:
     required = set(FIELD_LABELS)
     missing = sorted(required - set(values))
     unit = _detect_unit(html_documents)
-    period_end = _jalali_to_gregorian(filing.get("period_end_raw", ""))
+    period_end = _jalali_to_gregorian(filing.get("period_end_raw", "") or filing.get("title", ""))
     if missing:
         return {
             **{key: value for key, value in filing.items() if key != "letter_serial"},
