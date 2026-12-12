@@ -44,6 +44,21 @@ def initialize() -> None:
         )
         connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS official_news (
+                item_id TEXT PRIMARY KEY,
+                source_type TEXT NOT NULL,
+                source_url TEXT NOT NULL,
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL DEFAULT '',
+                link TEXT NOT NULL DEFAULT '',
+                published_at TEXT NOT NULL DEFAULT '',
+                classification TEXT NOT NULL,
+                fetched_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS paper_accounts (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 currency TEXT NOT NULL DEFAULT 'IRR',
