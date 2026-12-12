@@ -13,7 +13,7 @@ from app.order_blocks import analyze_multi_timeframe_order_blocks, analyze_15m_o
 from app.technical_analysis import analyze_ohlcv, analyze_daily_range_breakout, analyze_15m_retest_confirmation
 from app.flow_analysis import analyze_investor_flow
 from app.scoring import combine_partial_scores
-from app.selection import score_short_term_setup
+from app.selection import score_short_term_setup, build_liquidity_candidate_pool
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
@@ -228,6 +228,26 @@ def universe_check() -> dict:
         ),
     }
 
+
+@app.get("/selection-candidates-check")
+def selection_candidates_check(limit: int = 50) -> dict:
+    """Read-only liquidity prefilter for the common-stock universe; not final stock selection."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    if not 1 <= limit <= 50:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 50")
+    try:
+        symbols = TsetmcProvider().get_symbols()
+        result = build_liquidity_candidate_pool(symbols, limit=limit)
+        return {
+            **result,
+            "source": "TSETMC market watch",
+            "total_marketwatch_rows": len(symbols),
+            "signals_created": 0,
+            "trading_enabled": False,
+        }
+    except TsetmcError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 @app.get("/daily-check")
 def daily_check(
