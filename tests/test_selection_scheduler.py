@@ -1,10 +1,13 @@
 import unittest
 from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from app.selection_scheduler import (
     is_tsetmc_trading_session,
     seconds_until_next_quarter,
+    run_selection_tick,
 )
 
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -24,6 +27,17 @@ class SelectionSchedulerTests(unittest.TestCase):
     def test_exact_boundary_does_not_return_zero(self):
         now = datetime(2026, 12, 13, 9, 15, 0, tzinfo=TEHRAN)
         self.assertEqual(seconds_until_next_quarter(now), 900.0)
+
+
+    @patch("app.selection_scheduler.get_settings")
+    def test_live_data_switch_blocks_automatic_provider_calls(self, get_settings):
+        get_settings.return_value = SimpleNamespace(
+            tsetmc_enabled=True,
+            live_data_enabled=False,
+        )
+        result = run_selection_tick()
+        self.assertEqual(result["status"], "disabled")
+        self.assertEqual(result["reason"], "LIVE_DATA_ENABLED is false")
 
 
 if __name__ == "__main__":
