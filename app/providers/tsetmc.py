@@ -240,6 +240,76 @@ class TsetmcProvider:
             "trading_enabled": False,
         }
 
+    def get_client_type_history(self, ins_code: str, date_yyyymmdd: str) -> dict[str, Any]:
+        """Fetch TSETMC individual/legal client buy/sell totals for one day."""
+        from datetime import datetime
+
+        if not str(ins_code).isdecimal():
+            raise TsetmcError("Invalid TSETMC instrument code")
+        try:
+            datetime.strptime(date_yyyymmdd, "%Y%m%d")
+        except (TypeError, ValueError) as exc:
+            raise TsetmcError("Date must be Gregorian YYYYMMDD") from exc
+
+        url = (
+            "https://cdn.tsetmc.com/api/ClientType/GetClientTypeHistory/"
+            f"{ins_code}/{date_yyyymmdd}"
+        )
+        data = self._get_json(url)
+        row = data.get("clientType")
+        if not isinstance(row, dict):
+            raise TsetmcError("TSETMC client-type record is missing")
+
+        def read_number(*keys: str) -> int:
+            value = _first(row, *keys)
+            try:
+                number = int(float(value))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise TsetmcError(
+                    f"TSETMC client-type field is missing or invalid: {keys[0]}"
+                ) from exc
+            if number < 0:
+                raise TsetmcError("TSETMC client-type values cannot be negative")
+            return number
+
+        return {
+            "date": date_yyyymmdd,
+            "individual": {
+                "buy_volume": read_number("buy_I_Volume"),
+                "buy_value_rial": read_number("buy_I_Value"),
+                "buy_count": read_number("buy_I_Count", "buy_CountI"),
+                "sell_volume": read_number("sell_I_Volume"),
+                "sell_value_rial": read_number("sell_I_Value"),
+                "sell_count": read_number("sell_I_Count", "sell_CountI"),
+            },
+            "legal": {
+                "buy_volume": read_number("buy_N_Volume"),
+                "buy_value_rial": read_number("buy_N_Value"),
+                "buy_count": read_number("buy_N_Count", "buy_CountN"),
+                "sell_volume": read_number("sell_N_Volume"),
+                "sell_value_rial": read_number("sell_N_Value"),
+                "sell_count": read_number("sell_N_Count", "sell_CountN"),
+            },
+            "source": "TSETMC ClientType history",
+        }
+
+    def get_client_type(self, symbol: str, date_yyyymmdd: str) -> dict[str, Any]:
+        """Resolve one common stock and return its daily individual/legal flows."""
+        matches = [
+            item for item in self.get_symbols()
+            if item["symbol"] == symbol.strip()
+            and item.get("instrument_type") == "common_stock"
+        ]
+        if len(matches) != 1:
+            raise TsetmcError("Common-stock symbol was not found uniquely in TSETMC market watch")
+        instrument = matches[0]
+        return {
+            "symbol": instrument["symbol"],
+            "name": instrument["name"],
+            "ins_code": instrument["ins_code"],
+            **self.get_client_type_history(instrument["ins_code"], date_yyyymmdd),
+        }
+
     def get_intraday_trades(self, ins_code: str, date_yyyymmdd: str) -> list[dict[str, Any]]:
         """Fetch individual trades for one instrument and Gregorian date."""
         if not str(ins_code).isdecimal():
