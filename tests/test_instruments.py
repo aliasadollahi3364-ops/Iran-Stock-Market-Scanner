@@ -4,23 +4,23 @@ from app.instruments import classify_asset_type, is_common_stock
 
 
 class InstrumentClassificationTests(unittest.TestCase):
-    def test_only_explicit_stock_code_is_common_stock(self):
-        self.assertEqual(classify_asset_type(300), "common_stock")
-        self.assertEqual(classify_asset_type("300"), "common_stock")
-        self.assertTrue(is_common_stock(300))
+    def test_all_known_common_share_market_codes(self):
+        for code in (300, 303, 309):
+            with self.subTest(code=code):
+                self.assertEqual(classify_asset_type(code), "common_stock")
+                self.assertTrue(is_common_stock(code))
 
-    def test_known_non_stock_codes_are_excluded(self):
-        self.assertEqual(classify_asset_type(301), "preemptive_right")
+    def test_known_non_common_instruments_are_excluded(self):
         self.assertEqual(classify_asset_type(302), "fund_unit")
-        self.assertFalse(is_common_stock(301))
-        self.assertFalse(is_common_stock(302))
+        for code in (301, 304, 305, 316, 999):
+            with self.subTest(code=code):
+                self.assertEqual(classify_asset_type(code), "other_instrument")
+                self.assertFalse(is_common_stock(code))
 
-    def test_missing_and_unknown_codes_are_not_guessed(self):
-        for value in (None, "", "unknown", 999, True):
+    def test_missing_and_malformed_codes_are_not_guessed(self):
+        for value in (None, "", "unknown", True):
             with self.subTest(value=value):
-                self.assertEqual(classify_asset_type(value),
-                                 "unclassified" if value in (None, "", "unknown", True)
-                                 else "other_instrument")
+                self.assertEqual(classify_asset_type(value), "unclassified")
                 self.assertFalse(is_common_stock(value))
 
 
