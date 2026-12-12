@@ -1,0 +1,61 @@
+import unittest
+
+from app.news_analysis import analyze_news_tone
+
+
+class NewsToneAnalysisTests(unittest.TestCase):
+    def test_positive_wording_is_not_a_trade_signal(self):
+        result = analyze_news_tone({
+            'source_type': 'codal',
+            'title': 'افزایش نرخ فروش و افزایش سود خالص',
+            'summary': 'اطلاعیه رسمی شرکت',
+        })
+        self.assertEqual(result['tone'], 'positive_wording')
+        self.assertEqual(result['source_status'], 'published_by_official_source')
+        self.assertFalse(result['trade_signal'])
+        self.assertEqual(result['economic_impact'], 'unknown_requires_company_financial_context')
+
+    def test_negative_wording_is_flagged(self):
+        result = analyze_news_tone({
+            'source_type': 'codal',
+            'title': 'کاهش تولید و افزایش زیان شرکت',
+            'summary': '',
+        })
+        self.assertEqual(result['tone'], 'negative_wording')
+        self.assertGreaterEqual(len(result['negative_phrases']), 2)
+
+    def test_mixed_wording_is_not_forced_into_one_direction(self):
+        result = analyze_news_tone({
+            'source_type': 'supervisor',
+            'title': 'افزایش صادرات همراه با کاهش سود',
+            'summary': '',
+        })
+        self.assertEqual(result['tone'], 'mixed')
+
+    def test_trading_halt_is_context_dependent(self):
+        result = analyze_news_tone({
+            'source_type': 'supervisor',
+            'title': 'توقف نماد جهت افشای اطلاعات',
+            'summary': '',
+        })
+        self.assertEqual(result['tone'], 'neutral_or_context_dependent')
+
+    def test_only_watchlist_tickers_are_reported_as_mentions(self):
+        result = analyze_news_tone({
+            'source_type': 'codal',
+            'title': 'افزایش نرخ فروش فملی',
+            'summary': '',
+        }, ['فملی', 'خودرو'])
+        self.assertEqual(result['mentioned_watchlist_symbols'], ['فملی'])
+
+    def test_unknown_source_is_not_claimed_official(self):
+        result = analyze_news_tone({
+            'source_type': 'social',
+            'title': 'شایعه افزایش سود',
+            'summary': '',
+        })
+        self.assertEqual(result['source_status'], 'unverified')
+
+
+if __name__ == '__main__':
+    unittest.main()
