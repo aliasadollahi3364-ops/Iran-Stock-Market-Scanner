@@ -20,7 +20,7 @@ def classify_asset_type(raw_code: object) -> str:
         return "fund_unit"
     if code in (301, 304):
         return "other_instrument"
-    return "other_instrument"
+    return "unclassified"
 
 
 def is_common_stock(raw_code: object) -> bool:
