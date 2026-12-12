@@ -12,6 +12,7 @@ class TelegramNewsCommandTests(unittest.TestCase):
             'link': 'https://www.irna.ir/news/1',
             'analysis': {
                 'source_label': 'media_report_not_official',
+                'publisher': 'ایرنا',
                 'source_status': 'media_report_not_official',
                 'tone': 'positive_wording',
                 'mentioned_watchlist_symbols': ['فولاد'],
@@ -19,6 +20,7 @@ class TelegramNewsCommandTests(unittest.TestCase):
             },
         }]}
         message = _handle_telegram_command('/news')
+        self.assertIn('ایرنا', message)
         self.assertIn('گزارش رسانه‌ای؛ غیررسمی', message)
         self.assertIn('عبارات مثبت', message)
         self.assertIn('فولاد', message)
