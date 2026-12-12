@@ -84,13 +84,24 @@ def analyze_news_tone(item: dict, watchlist_symbols: list[str] | None = None) ->
     source_type = item.get("source_type", "")
     if source_type == "codal":
         source_label = "official_codal_document"
+        source_status = "published_by_official_source"
     elif source_type == "supervisor":
         source_label = "official_supervisor_message"
+        source_status = "published_by_official_source"
+    elif source_type in {"media_irna", "media_mehr"}:
+        source_label = "media_report_not_official"
+        rumor_terms = ("شایعه", "شنیده ها", "شنیده می شود", "تایید نشده", "تأیید نشده")
+        source_status = (
+            "unconfirmed_claim_reported_by_media"
+            if any(_normalize(term) in body for term in rumor_terms)
+            else "media_report_not_official"
+        )
     else:
         source_label = "unverified_source_type"
+        source_status = "unverified"
     return {
         "source_label": source_label,
-        "source_status": "published_by_official_source" if source_label.startswith("official_") else "unverified",
+        "source_status": source_status,
         "tone": tone,
         "tone_confidence": confidence,
         "positive_phrases": positive,
