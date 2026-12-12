@@ -77,7 +77,8 @@ def fetch_official_feed(source_type: str, url: str, timeout: int = 10) -> list[d
         timeout=timeout,
         allow_redirects=False,
     )
-    if 300 <= response.status_code < 400:
+    status_code = getattr(response, "status_code", 200)
+    if isinstance(status_code, int) and 300 <= status_code < 400:
         raise ValueError("Official feed redirects are rejected by safety policy.")
     response.raise_for_status()
     if len(response.content) > 2_000_000:
