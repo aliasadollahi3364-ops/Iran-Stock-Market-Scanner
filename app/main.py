@@ -10,6 +10,7 @@ from app.notifier import send_telegram, start_telegram_command_listener
 from app.providers.tsetmc import TsetmcProvider, TsetmcError
 from app.timeframes import build_weekly_candles
 from app.technical_analysis import analyze_ohlcv
+from app.flow_analysis import analyze_investor_flow
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
@@ -357,6 +358,33 @@ def flow_check(symbol: str, date: str) -> dict:
         status_code = 400 if (
             "Invalid" in message or "Date must" in message
         ) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+@app.get("/flow-history-check")
+def flow_history_check(symbol: str, limit: int = 20) -> dict:
+    """Read-only multi-session حقیقی/حقوقی flow analysis; no trade signal."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    try:
+        data = TsetmcProvider().get_client_type_history_for_symbol(symbol, limit)
+        analysis_rows = [
+            {"date": item["date"], "individual": item["individual"]}
+            for item in data["history"]
+        ]
+        analysis = analyze_investor_flow(analysis_rows)
+        return {
+            "symbol": data["symbol"],
+            "name": data["name"],
+            "source": data["source"],
+            "history_sessions": data["sessions_count"],
+            **analysis,
+            "signals_created": 0,
+            "trading_enabled": False,
+        }
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if ("Invalid" in message or "limit" in message) else 502
         raise HTTPException(status_code=status_code, detail=message) from exc
 
 
