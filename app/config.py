@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     app_env: str = "demo"
     database_path: str = "data/stock_hunter.db"
     live_data_enabled: bool = False
+    tsetmc_enabled: bool = False
     telegram_enabled: bool = False
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
