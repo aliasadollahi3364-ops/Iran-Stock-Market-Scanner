@@ -52,6 +52,8 @@ def run_selection_tick() -> dict[str, Any]:
     settings = get_settings()
     if not settings.tsetmc_enabled:
         return {"status": "disabled", "reason": "TSETMC_ENABLED is false"}
+    if not settings.live_data_enabled:
+        return {"status": "disabled", "reason": "LIVE_DATA_ENABLED is false"}
     if not is_tsetmc_trading_session():
         return {"status": "outside_trading_session", "processed": 0}
     if not _tick_lock.acquire(blocking=False):
