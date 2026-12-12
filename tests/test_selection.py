@@ -19,8 +19,8 @@ class AutomaticStockSelectionTests(unittest.TestCase):
         candidates = [self.candidate(f"S{i:02d}", i) for i in range(1, 61)]
         selected = select_top_stocks(candidates)
         self.assertEqual(len(selected), 50)
-        self.assertEqual(selected[0]["symbol"], "S59")
-        self.assertEqual(selected[-1]["symbol"], "S10")
+        self.assertEqual(selected[0]["symbol"], "S60")
+        self.assertEqual(selected[-1]["symbol"], "S11")
 
     def test_excludes_non_common_stocks_and_unvalidated_data(self):
         candidates = [
