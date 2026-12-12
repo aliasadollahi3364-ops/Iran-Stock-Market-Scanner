@@ -18,10 +18,13 @@ from app.selection import score_short_term_setup, build_liquidity_candidate_pool
 from app.selection_queue import initialize_selection_queue, start_selection_cycle, get_selection_cycle
 from app.selection_worker import process_selection_batch
 from app.selection_scheduler import selection_scheduler_loop
+from app.news_scheduler import official_news_scheduler_loop
+from app.official_news import get_recent_official_news, poll_configured_official_feeds
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
 selection_scheduler_task: asyncio.Task | None = None
+official_news_scheduler_task: asyncio.Task | None = None
 
 
 class WatchlistRequest(BaseModel):
@@ -42,10 +45,11 @@ class PaperTradeRequest(BaseModel):
 
 @app.on_event("startup")
 def startup() -> None:
-    global selection_scheduler_task
+    global selection_scheduler_task, official_news_scheduler_task
     initialize()
     initialize_selection_queue()
     selection_scheduler_task = asyncio.create_task(selection_scheduler_loop())
+    official_news_scheduler_task = asyncio.create_task(official_news_scheduler_loop())
     if settings.telegram_enabled:
         start_telegram_command_listener()
         send_telegram(
@@ -57,7 +61,14 @@ def startup() -> None:
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    global selection_scheduler_task
+    global selection_scheduler_task, official_news_scheduler_task
+    if official_news_scheduler_task is not None:
+        official_news_scheduler_task.cancel()
+        try:
+            await official_news_scheduler_task
+        except asyncio.CancelledError:
+            pass
+        official_news_scheduler_task = None
     if selection_scheduler_task is not None:
         selection_scheduler_task.cancel()
         try:
@@ -107,6 +118,22 @@ def save_watchlist_symbol(request: WatchlistRequest) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+
+@app.get("/news")
+def official_news(limit: int = 50) -> dict:
+    """Read-only latest Codal and supervisor feed items."""
+    try:
+        return get_recent_official_news(limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/news/poll")
+def poll_official_news() -> dict:
+    """Manually poll only explicitly configured official feeds."""
+    if not settings.codal_rss_url and not settings.supervisor_rss_url:
+        raise HTTPException(status_code=503, detail="No official RSS feed URLs are configured")
+    return poll_configured_official_feeds()
 
 @app.get("/signals")
 def signals() -> dict:
