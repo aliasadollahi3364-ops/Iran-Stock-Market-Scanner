@@ -215,6 +215,31 @@ class TsetmcProvider:
             raise TsetmcError("No valid daily OHLCV rows were returned for this instrument")
         return candles
 
+    def get_daily_candles(self, symbol: str, limit: int = 260) -> dict[str, Any]:
+        """Resolve a unique common stock and return its real daily history."""
+        matches = [
+            item for item in self.get_symbols()
+            if item["symbol"] == symbol.strip()
+            and item.get("instrument_type") == "common_stock"
+        ]
+        if len(matches) != 1:
+            raise TsetmcError("Common-stock symbol was not found uniquely in TSETMC market watch")
+        instrument = matches[0]
+        candles = self.get_daily_history(instrument["ins_code"], limit)
+        return {
+            "status": "connected",
+            "source": "TSETMC daily closing-price history",
+            "symbol": instrument["symbol"],
+            "name": instrument["name"],
+            "ins_code": instrument["ins_code"],
+            "candles_count": len(candles),
+            "first_date": candles[0]["date"],
+            "last_date": candles[-1]["date"],
+            "candles": candles,
+            "signals_created": 0,
+            "trading_enabled": False,
+        }
+
     def get_intraday_trades(self, ins_code: str, date_yyyymmdd: str) -> list[dict[str, Any]]:
         """Fetch individual trades for one instrument and Gregorian date."""
         if not str(ins_code).isdecimal():
