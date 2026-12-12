@@ -359,6 +359,7 @@ def long_term_entry_check(symbol: str, intraday_sessions: int = 10) -> dict:
                 "timeframe": "D1 + 15m",
                 "daily_range": daily_range,
                 "daily_order_block": daily_ob,
+                "daily_ob_range_confluence": None,
                 "entry_confirmation": None,
                 "entry_ready": False,
                 "signals_created": 0,
@@ -374,6 +375,22 @@ def long_term_entry_check(symbol: str, intraday_sessions: int = 10) -> dict:
             intraday["candles"],
             daily_range["range_high"],
         )
+        ob_aligned = False
+        ob_alignment = "no_valid_bullish_D1_order_block"
+        if isinstance(daily_ob, dict) and daily_ob.get("status") == "valid_bullish_order_block":
+            try:
+                zone_low = float(daily_ob["zone_low"])
+                zone_high = float(daily_ob["zone_high"])
+                ob_atr = float(daily_ob["atr14"])
+                breakout_level = float(daily_range["range_high"])
+                ob_aligned = (
+                    zone_low - 0.5 * ob_atr
+                    <= breakout_level
+                    <= zone_high + 0.5 * ob_atr
+                )
+                ob_alignment = "aligned_with_D1_range_level" if ob_aligned else "valid_but_not_aligned_with_D1_range"
+            except (KeyError, TypeError, ValueError, OverflowError):
+                ob_alignment = "D1_order_block_data_incomplete"
         return {
             "status": "entry_ready" if entry.get("signal_ready") else "waiting_for_15m_confirmation",
             "symbol": daily["symbol"],
@@ -381,6 +398,11 @@ def long_term_entry_check(symbol: str, intraday_sessions: int = 10) -> dict:
             "timeframe": "D1 + 15m",
             "daily_range": daily_range,
             "daily_order_block": daily_ob,
+            "daily_ob_range_confluence": {
+                "status": ob_alignment,
+                "aligned": ob_aligned,
+                "note": "Order-block alignment is contextual confirmation, not a mandatory filter.",
+            },
             "intraday_source": intraday["source"],
             "intraday_sessions_loaded": intraday["sessions_loaded"],
             "intraday_candles_count": intraday["candles_count"],
