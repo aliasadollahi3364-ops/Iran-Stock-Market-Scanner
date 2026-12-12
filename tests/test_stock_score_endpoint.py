@@ -24,7 +24,7 @@ class StockScoreEndpointTests(unittest.TestCase):
             "status": "partial_technical_analysis",
             "components": {
                 "trend": 16,
-                "breakout_pullback": 20,
+                "breakout_pullback": 5,
                 "relative_volume": 12,
                 "rsi_confirmation": 7,
                 "order_block": 8,
@@ -46,7 +46,7 @@ class StockScoreEndpointTests(unittest.TestCase):
              patch.object(main, "analyze_investor_flow", return_value=self.flow):
             result = main.stock_score_check("نماد", "long_term", 5)
         self.assertEqual(result["status"], "complete_score")
-        self.assertEqual(result["final_score"], 95)
+        self.assertEqual(result["final_score"], 83)
         self.assertTrue(result["daily_range"]["signal_ready"])
         self.assertFalse(result["ranking_enabled"])
         self.assertEqual(result["signals_created"], 0)
