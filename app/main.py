@@ -13,7 +13,13 @@ settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
 
 
-class WatchlistRequest(BaseModel):\n    symbol: str = Field(min_length=1, max_length=32)\n    name: str = Field(default="", max_length=160)\n    score: int = Field(default=0, ge=0, le=100)\n\n\nclass PaperTradeRequest(BaseModel):
+class WatchlistRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=32)
+    name: str = Field(default="", max_length=160)
+    score: int = Field(default=0, ge=0, le=100)
+
+
+class PaperTradeRequest(BaseModel):
     symbol: str = Field(min_length=1, max_length=32)
     name: str = Field(default="", max_length=160)
     side: str
@@ -27,6 +33,7 @@ class WatchlistRequest(BaseModel):\n    symbol: str = Field(min_length=1, max_le
 def startup() -> None:
     initialize()
     if settings.telegram_enabled:
+        start_telegram_command_listener()
         send_telegram(
             "✅ شکارچی بورس ایران اجرا شد.\n"
             "حالت: آزمایشی؛ معامله واقعی غیرفعال است.\n"
