@@ -1,12 +1,25 @@
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
 from app.config import get_settings
-from app.storage import initialize, get_demo_account
+from app.storage import (
+    initialize, get_demo_account, execute_paper_trade, PaperTradeError,
+)
 from app.scanner import run_scan
 from app.notifier import send_telegram
 from app.providers.tsetmc import TsetmcProvider, TsetmcError
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.3.0")
+app = FastAPI(title=settings.app_name, version="0.4.0")
+
+
+class PaperTradeRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=32)
+    name: str = Field(default="", max_length=160)
+    side: str
+    quantity: int = Field(gt=0, le=10_000_000)
+    price_rial: float = Field(gt=0)
+    horizon: str = "long_term"
+    tranche: int | None = None
 
 
 @app.on_event("startup")
@@ -41,11 +54,27 @@ def health() -> dict:
 
 @app.get("/demo-account")
 def demo_account() -> dict:
-    """Read-only view of the persistent virtual account; no broker is connected."""
     try:
         return get_demo_account()
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/demo-trade")
+def demo_trade(request: PaperTradeRequest) -> dict:
+    """Record a virtual trade only. This endpoint has no broker integration."""
+    try:
+        return execute_paper_trade(
+            symbol=request.symbol,
+            name=request.name,
+            side=request.side,
+            quantity=request.quantity,
+            price_rial=request.price_rial,
+            horizon=request.horizon,
+            tranche=request.tranche,
+        )
+    except PaperTradeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/long-term-plan")
@@ -70,6 +99,7 @@ def long_term_plan() -> dict:
         },
         "risk_controls": {
             "max_planned_position_percent_of_demo_equity": 20,
+            "max_position_cost_toman": 4000000,
             "diversification": "Do not concentrate the full demo balance in one symbol.",
             "no_automatic_purchase": True,
         },
