@@ -20,6 +20,7 @@ from app.selection_worker import process_selection_batch
 from app.selection_scheduler import selection_scheduler_loop
 from app.news_scheduler import official_news_scheduler_loop
 from app.official_news import get_recent_official_news, poll_configured_official_feeds
+from app.fundamentals import analyze_fundamentals
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
@@ -134,6 +135,18 @@ def poll_official_news() -> dict:
     if not settings.codal_rss_url and not settings.supervisor_rss_url:
         raise HTTPException(status_code=503, detail="No official RSS feed URLs are configured")
     return poll_configured_official_feeds()
+
+@app.post("/fundamentals/analyze")
+def fundamentals_analyze(payload: dict) -> dict:
+    """Analyze normalized financial statement values supplied with official Codal provenance."""
+    current = payload.get("current")
+    previous = payload.get("previous")
+    if not isinstance(current, dict):
+        raise HTTPException(status_code=400, detail="current financial statement object is required")
+    try:
+        return analyze_fundamentals(current, previous)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 @app.get("/signals")
 def signals() -> dict:
