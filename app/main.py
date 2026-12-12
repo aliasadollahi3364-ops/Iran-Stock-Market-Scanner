@@ -13,7 +13,9 @@ from app.order_blocks import analyze_multi_timeframe_order_blocks, analyze_15m_o
 from app.technical_analysis import analyze_ohlcv, analyze_daily_range_breakout, analyze_15m_retest_confirmation
 from app.flow_analysis import analyze_investor_flow
 from app.scoring import combine_partial_scores
-from app.selection import score_short_term_setup, build_liquidity_candidate_pool
+from app.selection import score_short_term_setup, build_liquidity_candidate_pool, rank_by_horizon
+from app.selection_queue import initialize_selection_queue, start_selection_cycle, get_selection_cycle
+from app.selection_worker import process_selection_batch
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
@@ -38,6 +40,7 @@ class PaperTradeRequest(BaseModel):
 @app.on_event("startup")
 def startup() -> None:
     initialize()
+    initialize_selection_queue()
     if settings.telegram_enabled:
         start_telegram_command_listener()
         send_telegram(
@@ -733,4 +736,88 @@ def status() -> dict:
         "news_interval_minutes": settings.news_interval_minutes,
         "trading_enabled": False,
         "scanner": run_scan(),
+    }
+
+
+@app.post("/selection-cycle/start")
+def selection_cycle_start(limit: int = 50, batch_size: int = 1) -> dict:
+    """Create a persistent scan cycle from the current TSETMC liquidity prefilter."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    if not 1 <= limit <= 50:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 50")
+    if not 1 <= batch_size <= 5:
+        raise HTTPException(status_code=400, detail="batch_size must be between 1 and 5")
+    try:
+        symbols = TsetmcProvider().get_symbols()
+        pool = build_liquidity_candidate_pool(symbols, limit=limit)
+        result = start_selection_cycle(pool["candidates"], batch_size=batch_size)
+        return {
+            **result,
+            "source": "TSETMC market watch",
+            "liquidity_prefilter_count": pool["candidate_count"],
+            "signals_created": 0,
+            "trading_enabled": False,
+            "note": "This starts a queue only. Run the process endpoint to analyze up to two symbols per request; no trades or Telegram signals are created.",
+        }
+    except TsetmcError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/selection-cycle/process")
+def selection_cycle_process(batch_size: int = 1) -> dict:
+    """Process one small batch of real TSETMC data; default is one symbol."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    if not 1 <= batch_size <= 2:
+        raise HTTPException(status_code=400, detail="batch_size must be between 1 and 2")
+    try:
+        return process_selection_batch(batch_size=batch_size)
+    except (TsetmcError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/selection-cycle/status")
+def selection_cycle_status() -> dict:
+    """Read-only persistent queue progress and validated per-horizon results."""
+    return get_selection_cycle()
+
+
+@app.get("/selection-cycle/rankings")
+def selection_cycle_rankings(limit: int = 50) -> dict:
+    """Rank only complete horizon scores under one shared unique-symbol cap."""
+    if not 1 <= limit <= 50:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 50")
+    state = get_selection_cycle()
+    candidates = []
+    for item in state.get("items", []):
+        result = item.get("result")
+        if not isinstance(result, dict) or result.get("data_validated") is not True:
+            continue
+        for score in result.get("horizon_scores", []):
+            if not isinstance(score, dict) or score.get("status") != "complete_score":
+                continue
+            candidates.append({
+                "symbol": result.get("symbol"),
+                "name": result.get("name"),
+                "instrument_type": "common_stock",
+                "data_validated": True,
+                "horizon": score.get("horizon"),
+                "score": score.get("score"),
+                "reasons": score.get("reasons"),
+                "classification": score.get("classification"),
+                "components": score.get("components"),
+                "source": score.get("source"),
+                "entry_ready": score.get("entry_ready"),
+            })
+    ranked = rank_by_horizon(candidates, limit=limit)
+    return {
+        **ranked,
+        "cycle_status": state.get("status"),
+        "generation": state.get("generation"),
+        "processed_candidates": state.get("completed_candidates", 0),
+        "failed_candidates": state.get("failed_candidates", 0),
+        "signals_created": 0,
+        "trading_enabled": False,
+        "note": "Only validated complete scores are ranked. The shared 50-symbol cap applies across both horizons; this is research ranking, not a buy order.",
     }
