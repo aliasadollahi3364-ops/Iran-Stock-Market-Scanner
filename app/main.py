@@ -223,6 +223,24 @@ def universe_check() -> dict:
     }
 
 
+@app.get("/daily-check")
+def daily_check(
+    symbol: str,
+    limit: int = 260,
+) -> dict:
+    """Read-only diagnostic for real daily OHLCV history of one common stock."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    try:
+        return TsetmcProvider().get_daily_candles(symbol=symbol, limit=limit)
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if (
+            "Invalid" in message or "limit" in message
+        ) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
 @app.get("/intraday-check")
 def intraday_check(
     symbol: str,
