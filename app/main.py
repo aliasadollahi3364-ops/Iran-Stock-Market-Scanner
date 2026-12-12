@@ -137,7 +137,28 @@ def poll_official_news() -> dict:
         raise HTTPException(status_code=503, detail="No official RSS feed URLs are configured")
     return poll_configured_official_feeds()
 
-@app.get("/fundamentals/codal-check")\ndef fundamentals_codal_check(symbol: str) -> dict:\n    """Read-only diagnostic: find latest Codal statement and extract only recognized table values."""\n    try:\n        result = fetch_latest_normalized_statement(symbol)\n        if result.get("status") != "statement_extracted":\n            return {**result, "fundamentals_score": None, "trade_signal": False}\n        financials = result["financials"]\n        analysis_input = {\n            "period_end": result.get("period_end", ""),\n            **financials,\n            "source_url": result.get("source_url", ""),\n            "currency": result.get("currency", ""),\n            "unit": result.get("unit", "unknown"),\n            "statement_basis": result.get("statement_basis", ""),\n        }\n        analysis = analyze_fundamentals(analysis_input)\n        return {**result, "fundamentals": analysis, "trade_signal": False}\n    except (ValueError, CodalError) as exc:\n        raise HTTPException(status_code=502, detail=str(exc)) from exc\n\n@app.post("/fundamentals/analyze")
+@app.get("/fundamentals/codal-check")
+def fundamentals_codal_check(symbol: str) -> dict:
+    """Read-only diagnostic: find latest Codal statement and extract only recognized table values."""
+    try:
+        result = fetch_latest_normalized_statement(symbol)
+        if result.get("status") != "statement_extracted":
+            return {**result, "fundamentals_score": None, "trade_signal": False}
+        financials = result["financials"]
+        analysis_input = {
+            "period_end": result.get("period_end", ""),
+            **financials,
+            "source_url": result.get("source_url", ""),
+            "currency": result.get("currency", ""),
+            "unit": result.get("unit", "unknown"),
+            "statement_basis": result.get("statement_basis", ""),
+        }
+        analysis = analyze_fundamentals(analysis_input)
+        return {**result, "fundamentals": analysis, "trade_signal": False}
+    except (ValueError, CodalError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+@app.post("/fundamentals/analyze")
 def fundamentals_analyze(payload: dict) -> dict:
     """Analyze normalized financial statement values supplied with official Codal provenance."""
     current = payload.get("current")
