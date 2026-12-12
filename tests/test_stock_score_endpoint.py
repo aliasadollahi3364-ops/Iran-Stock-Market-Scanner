@@ -42,10 +42,12 @@ class StockScoreEndpointTests(unittest.TestCase):
              patch.object(main.TsetmcProvider, "get_client_type_history_for_symbol", return_value=self.history), \
              patch.object(main, "build_weekly_candles", return_value=[{}] * 60), \
              patch.object(main, "analyze_ohlcv", return_value=self.technical), \
+             patch.object(main, "analyze_daily_range_breakout", return_value={"status": "buy_setup_confirmed", "score": 20, "signal_ready": True}), \
              patch.object(main, "analyze_investor_flow", return_value=self.flow):
             result = main.stock_score_check("نماد", "long_term", 5)
         self.assertEqual(result["status"], "complete_score")
-        self.assertEqual(result["final_score"], 83)
+        self.assertEqual(result["final_score"], 95)
+        self.assertTrue(result["daily_range"]["signal_ready"])
         self.assertFalse(result["ranking_enabled"])
         self.assertEqual(result["signals_created"], 0)
         self.assertFalse(result["trading_enabled"])
