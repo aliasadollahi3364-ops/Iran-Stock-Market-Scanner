@@ -167,15 +167,14 @@ def fundamentals_codal_check(symbol: str) -> dict:
 
 @app.post("/fundamentals/analyze")
 def fundamentals_analyze(payload: dict) -> dict:
-    """Analyze normalized financial statement values supplied with official Codal provenance."""
-    current = payload.get("current")
-    previous = payload.get("previous")
-    if not isinstance(current, dict):
-        raise HTTPException(status_code=400, detail="current financial statement object is required")
-    try:
-        return analyze_fundamentals(current, previous)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    """Reject client-asserted financial provenance; only server-fetched Codal data can be scored."""
+    raise HTTPException(
+        status_code=403,
+        detail=(
+            "Client-supplied financial values cannot be verified. "
+            "Use /fundamentals/codal-check for read-only server-side Codal retrieval."
+        ),
+    )
 
 @app.get("/signals")
 def signals() -> dict:
