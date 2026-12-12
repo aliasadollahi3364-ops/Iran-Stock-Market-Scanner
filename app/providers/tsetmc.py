@@ -156,3 +156,102 @@ class TsetmcProvider:
         # Market-watch snapshots are not historical 15-minute candles.
         # Do not fabricate OHLCV or convert daily data into intraday candles.
         return []
+
+    def get_intraday_trades(self, ins_code: str, date_yyyymmdd: str) -> list[dict[str, Any]]:
+        """Fetch individual trades for one instrument and Gregorian date."""
+        if not str(ins_code).isdecimal():
+            raise TsetmcError("Invalid TSETMC instrument code")
+        if (
+            len(date_yyyymmdd) != 8
+            or not date_yyyymmdd.isdecimal()
+            or date_yyyymmdd[:4] < "2000"
+        ):
+            raise TsetmcError("Date must be Gregorian YYYYMMDD")
+        url = (
+            "https://cdn.tsetmc.com/api/Trade/GetTradeHistory/"
+            f"{ins_code}/{date_yyyymmdd}/false"
+        )
+        data = self._get_json(url)
+        rows = data.get("tradeHistory")
+        if not isinstance(rows, list):
+            raise TsetmcError("TSETMC trade history list is missing")
+
+        trades: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                raw_time = int(row["hEven"])
+                hour, remainder = divmod(raw_time, 10000)
+                minute, second = divmod(remainder, 100)
+                if hour > 23 or minute > 59 or second > 59:
+                    continue
+                price = float(row["pTran"])
+                volume = int(float(row["qTitTran"]))
+                if price <= 0 or volume <= 0:
+                    continue
+                trades.append({
+                    "time": f"{hour:02d}:{minute:02d}:{second:02d}",
+                    "minutes_since_midnight": hour * 60 + minute,
+                    "price_rial": price,
+                    "volume": volume,
+                })
+            except (KeyError, TypeError, ValueError):
+                continue
+        trades.sort(key=lambda item: item["minutes_since_midnight"])
+        if not trades:
+            raise TsetmcError(
+                "No valid individual trades were returned for this instrument/date"
+            )
+        return trades
+
+    @staticmethod
+    def build_ohlcv(trades: list[dict[str, Any]], interval_minutes: int = 15) -> list[dict[str, Any]]:
+        """Aggregate real timestamped trades into fixed intraday OHLCV candles."""
+        if interval_minutes not in (5, 15, 30, 60):
+            raise TsetmcError("Unsupported candle interval")
+        buckets: dict[int, list[dict[str, Any]]] = {}
+        for trade in trades:
+            minute = int(trade["minutes_since_midnight"])
+            bucket = (minute // interval_minutes) * interval_minutes
+            buckets.setdefault(bucket, []).append(trade)
+
+        candles: list[dict[str, Any]] = []
+        for bucket in sorted(buckets):
+            items = buckets[bucket]
+            prices = [float(item["price_rial"]) for item in items]
+            candles.append({
+                "time": f"{bucket // 60:02d}:{bucket % 60:02d}",
+                "open": prices[0],
+                "high": max(prices),
+                "low": min(prices),
+                "close": prices[-1],
+                "volume": sum(int(item["volume"]) for item in items),
+                "trade_count": len(items),
+                "source": "TSETMC individual trades",
+            })
+        return candles
+
+    def get_intraday_candles(
+        self, symbol: str, date_yyyymmdd: str, interval_minutes: int = 15
+    ) -> dict[str, Any]:
+        """Resolve a market-watch symbol and build candles from actual trades."""
+        matches = [item for item in self.get_symbols() if item["symbol"] == symbol.strip()]
+        if len(matches) != 1:
+            raise TsetmcError("Symbol was not found uniquely in TSETMC market watch")
+        instrument = matches[0]
+        trades = self.get_intraday_trades(instrument["ins_code"], date_yyyymmdd)
+        candles = self.build_ohlcv(trades, interval_minutes)
+        return {
+            "status": "connected",
+            "source": "TSETMC individual trades",
+            "symbol": instrument["symbol"],
+            "name": instrument["name"],
+            "ins_code": instrument["ins_code"],
+            "date": date_yyyymmdd,
+            "interval_minutes": interval_minutes,
+            "trades_received": len(trades),
+            "candles_count": len(candles),
+            "candles": candles,
+            "note": "Candles are aggregated from returned individual trades; empty intervals are omitted.",
+        }
