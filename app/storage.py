@@ -123,7 +123,7 @@ def execute_paper_trade(
         raise PaperTradeError("افق معامله باید short_term یا long_term باشد.")
     if tranche not in (None, 1, 2):
         raise PaperTradeError("شماره پله باید ۱ یا ۲ باشد.")
-    if horizon == "long_term" and tranche is None:
+    if side == "buy" and horizon == "long_term" and tranche is None:
         raise PaperTradeError("برای خرید بلندمدت شماره پله ۱ یا ۲ را مشخص کنید.")
     amount_toman = int(round(quantity * price_rial / 10))
     if amount_toman <= 0:
