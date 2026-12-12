@@ -3,12 +3,17 @@ from pathlib import Path
 from app.config import get_settings
 
 DEMO_INITIAL_BALANCE_TOMAN = 20_000_000
+MAX_POSITION_COST_TOMAN = DEMO_INITIAL_BALANCE_TOMAN // 5
+
+
+class PaperTradeError(ValueError):
+    pass
 
 
 def connect() -> sqlite3.Connection:
     db_path = Path(get_settings().database_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(db_path)
+    connection = sqlite3.connect(db_path, timeout=15)
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -37,8 +42,6 @@ def initialize() -> None:
             )
             """
         )
-        # Additive, idempotent paper-account setup. Existing watchlists and
-        # scan history are left untouched; the opening deposit is never repeated.
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS paper_accounts (
@@ -84,6 +87,117 @@ def initialize() -> None:
             )
             """
         )
+
+
+def execute_paper_trade(
+    symbol: str,
+    name: str,
+    side: str,
+    quantity: int,
+    price_rial: float,
+    horizon: str,
+    tranche: int | None = None,
+) -> dict:
+    symbol = symbol.strip().upper()
+    name = name.strip() or symbol
+    side = side.lower()
+    if not symbol or len(symbol) > 32:
+        raise PaperTradeError("نماد نامعتبر است.")
+    if side not in ("buy", "sell"):
+        raise PaperTradeError("نوع معامله باید buy یا sell باشد.")
+    if quantity <= 0 or quantity > 10_000_000:
+        raise PaperTradeError("تعداد سهم باید عددی مثبت و معتبر باشد.")
+    if price_rial <= 0:
+        raise PaperTradeError("قیمت ریالی باید بزرگ‌تر از صفر باشد.")
+    if horizon not in ("short_term", "long_term"):
+        raise PaperTradeError("افق معامله باید short_term یا long_term باشد.")
+    if tranche not in (None, 1, 2):
+        raise PaperTradeError("شماره پله باید ۱ یا ۲ باشد.")
+    if horizon == "long_term" and tranche is None:
+        raise PaperTradeError("برای خرید بلندمدت شماره پله ۱ یا ۲ را مشخص کنید.")
+    amount_toman = int(round(quantity * price_rial / 10))
+    if amount_toman <= 0:
+        raise PaperTradeError("ارزش معامله پس از تبدیل ریال به تومان معتبر نیست.")
+
+    with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        account = connection.execute(
+            "SELECT cash_balance_toman FROM paper_accounts WHERE id = 1"
+        ).fetchone()
+        if account is None:
+            raise PaperTradeError("حساب دمو هنوز ایجاد نشده است.")
+
+        position = connection.execute(
+            "SELECT quantity, average_price_rial, horizon FROM paper_positions WHERE symbol = ?",
+            (symbol,),
+        ).fetchone()
+
+        if side == "buy":
+            if amount_toman > account["cash_balance_toman"]:
+                raise PaperTradeError("موجودی نقد حساب دمو کافی نیست.")
+            old_qty = position["quantity"] if position else 0
+            old_avg = position["average_price_rial"] if position else 0.0
+            old_cost_toman = int(round(old_qty * old_avg / 10))
+            new_cost_toman = old_cost_toman + amount_toman
+            if new_cost_toman > MAX_POSITION_COST_TOMAN:
+                raise PaperTradeError("سقف مجاز هر نماد در حساب دمو ۴ میلیون تومان است.")
+            if position and position["horizon"] != horizon:
+                raise PaperTradeError("برای یک نماد، افق کوتاه‌مدت و بلندمدت را در یک موقعیت مخلوط نکنید.")
+            new_qty = old_qty + quantity
+            new_avg = ((old_qty * old_avg) + (quantity * price_rial)) / new_qty
+            connection.execute(
+                """
+                INSERT INTO paper_positions (symbol, name, quantity, average_price_rial, horizon, updated_at)
+                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(symbol) DO UPDATE SET
+                    name=excluded.name, quantity=excluded.quantity,
+                    average_price_rial=excluded.average_price_rial,
+                    horizon=excluded.horizon, updated_at=CURRENT_TIMESTAMP
+                """,
+                (symbol, name, new_qty, new_avg, horizon),
+            )
+            connection.execute(
+                "UPDATE paper_accounts SET cash_balance_toman = cash_balance_toman - ? WHERE id = 1",
+                (amount_toman,),
+            )
+        else:
+            if position is None or position["quantity"] < quantity:
+                raise PaperTradeError("تعداد سهم کافی برای فروش مجازی وجود ندارد.")
+            remaining = position["quantity"] - quantity
+            if remaining == 0:
+                connection.execute("DELETE FROM paper_positions WHERE symbol = ?", (symbol,))
+            else:
+                connection.execute(
+                    "UPDATE paper_positions SET quantity = ?, updated_at=CURRENT_TIMESTAMP WHERE symbol = ?",
+                    (remaining, symbol),
+                )
+            connection.execute(
+                "UPDATE paper_accounts SET cash_balance_toman = cash_balance_toman + ? WHERE id = 1",
+                (amount_toman,),
+            )
+
+        note = f"horizon={horizon}; tranche={tranche or 'n/a'}; price unit=IRR"
+        connection.execute(
+            """
+            INSERT INTO paper_transactions (symbol, side, quantity, price_rial, amount_toman, note)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (symbol, side, quantity, price_rial, amount_toman, note),
+        )
+        connection.commit()
+
+    return {
+        "status": "recorded",
+        "account_type": "paper_demo",
+        "symbol": symbol,
+        "side": side,
+        "quantity": quantity,
+        "price_rial": price_rial,
+        "amount_toman": amount_toman,
+        "horizon": horizon,
+        "tranche": tranche,
+        "real_orders_enabled": False,
+    }
 
 
 def get_demo_account() -> dict:
