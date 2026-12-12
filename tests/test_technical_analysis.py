@@ -1,0 +1,55 @@
+import unittest
+
+from app.technical_analysis import analyze_ohlcv
+
+
+def make_candles(count=60, rising=True):
+    rows = []
+    for index in range(count):
+        close = 100 + index if rising else 100 - index * 0.1
+        rows.append({
+            "date": f"2026-01-{(index % 28) + 1:02d}",
+            "open": close - 0.5,
+            "high": close + 1,
+            "low": close - 1,
+            "close": close,
+            "volume": 1000 if index < count - 1 else 2500,
+        })
+    return rows
+
+
+class TechnicalAnalysisTests(unittest.TestCase):
+    def test_requires_at_least_fifty_valid_candles(self):
+        result = analyze_ohlcv(make_candles(49))
+        self.assertEqual(result["status"], "insufficient_data")
+        self.assertIsNone(result["technical_points"])
+        self.assertFalse(result["trading_enabled"])
+
+    def test_returns_transparent_partial_score_and_missing_inputs(self):
+        result = analyze_ohlcv(make_candles(60))
+        self.assertEqual(result["status"], "partial_technical_analysis")
+        self.assertEqual(result["technical_max_points"], 65)
+        self.assertIn("trend", result["components"])
+        self.assertIn("real_money_flow", result["missing_components"])
+        self.assertIn("buyer_strength", result["missing_components"])
+        self.assertIn("order_block", result["missing_components"])
+        self.assertEqual(result["signals_created"], 0)
+        self.assertFalse(result["trading_enabled"])
+        self.assertGreaterEqual(result["technical_points"], 0)
+        self.assertLessEqual(result["technical_points"], 65)
+
+    def test_invalid_candles_are_not_scored(self):
+        result = analyze_ohlcv([
+            {"open": 100, "high": 90, "low": 95, "close": 105, "volume": 20}
+        ] * 60)
+        self.assertEqual(result["status"], "insufficient_data")
+        self.assertEqual(result["candles_validated"], 0)
+
+    def test_rsi_is_confirmation_component_not_hard_filter(self):
+        result = analyze_ohlcv(make_candles(60))
+        self.assertIn("rsi_confirmation", result["components"])
+        self.assertTrue(any("RSI" in reason for reason in result["reasons"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
