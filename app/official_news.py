@@ -12,6 +12,7 @@ import requests
 
 from app.config import get_settings
 from app.storage import connect
+from app.news_analysis import analyze_news_tone
 
 logger = logging.getLogger(__name__)
 USER_AGENT = "IranStockHunter/1.0 (+read-only official disclosure monitor)"
@@ -137,4 +138,18 @@ def get_recent_official_news(limit: int = 50) -> dict:
             """,
             (limit,),
         ).fetchall()
-    return {"count": len(rows), "items": [dict(row) for row in rows]}
+        symbols = [
+            row["symbol"] for row in db.execute(
+                "SELECT symbol FROM watchlist ORDER BY symbol"
+            ).fetchall()
+        ]
+    items = []
+    for row in rows:
+        item = dict(row)
+        item["analysis"] = analyze_news_tone(item, symbols)
+        items.append(item)
+    return {
+        "count": len(items),
+        "items": items,
+        "analysis_policy": "Text tone only; no automatic trade signals or buy/sell conclusions.",
+    }
