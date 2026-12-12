@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from app.config import get_settings
 from app.storage import initialize
 from app.scanner import run_scan
+from app.notifier import send_telegram
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.1.0")
@@ -10,6 +11,12 @@ app = FastAPI(title=settings.app_name, version="0.1.0")
 @app.on_event("startup")
 def startup() -> None:
     initialize()
+    if settings.telegram_enabled:
+        send_telegram(
+            "✅ شکارچی بورس ایران اجرا شد.\n"
+            "حالت: آزمایشی؛ معامله واقعی غیرفعال است.\n"
+            "اتصال تلگرام بررسی شد. اتصال داده زنده هنوز جداگانه باید فعال و اعتبارسنجی شود."
+        )
 
 
 @app.get("/")
