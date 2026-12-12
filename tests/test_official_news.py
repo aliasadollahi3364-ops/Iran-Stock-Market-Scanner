@@ -41,6 +41,12 @@ class OfficialNewsTests(unittest.TestCase):
         get.assert_not_called()
 
     @patch('app.official_news.requests.get')
+    def test_feed_redirects_are_rejected(self, get):
+        response = Mock(status_code=302)
+        get.return_value = response
+        with self.assertRaises(ValueError):
+            fetch_official_feed('codal', 'https://www.codal.ir/feed')
+    @patch('app.official_news.requests.get')
     def test_http_errors_are_propagated(self, get):
         response = Mock()
         response.raise_for_status.side_effect = requests.HTTPError('bad status')
