@@ -120,6 +120,135 @@ def _order_block_analysis(rows: list[dict[str, float]]) -> dict[str, Any]:
         "impulse_candle_index": selected["impulse_index"],
     }
 
+
+def analyze_daily_range_breakout(
+    candles: list[dict[str, Any]],
+    lookback: int = 20,
+) -> dict[str, Any]:
+    """Detect a daily range breakout followed by a confirmed retest.
+
+    A signal-ready setup requires a prior daily close above range resistance,
+    followed by a later daily candle that retests resistance and closes bullish
+    back above it. This function never places orders or creates stored signals.
+    """
+    if isinstance(lookback, bool) or not isinstance(lookback, int) or not 10 <= lookback <= 60:
+        return {"status": "invalid_lookback", "score": None, "signal_ready": False}
+    rows = _valid_candles(candles if isinstance(candles, list) else [])
+    minimum = max(lookback + 15, 50)
+    if len(rows) < minimum:
+        return {
+            "status": "insufficient_data",
+            "candles_validated": len(rows),
+            "minimum_candles": minimum,
+            "score": None,
+            "signal_ready": False,
+        }
+
+    ranges = []
+    for breakout_index in range(max(lookback + 14, len(rows) - 12), len(rows)):
+        base = rows[breakout_index - lookback:breakout_index]
+        if len(base) != lookback:
+            continue
+        resistance = max(row["high"] for row in base)
+        support = min(row["low"] for row in base)
+        true_ranges = []
+        for index in range(max(1, breakout_index - 14), breakout_index):
+            current = rows[index]
+            previous_close = rows[index - 1]["close"]
+            true_ranges.append(max(
+                current["high"] - current["low"],
+                abs(current["high"] - previous_close),
+                abs(current["low"] - previous_close),
+            ))
+        atr = sum(true_ranges) / len(true_ranges) if true_ranges else 0.0
+        if atr <= 0 or resistance - support > 6.0 * atr:
+            continue
+        breakout = rows[breakout_index]
+        average_volume = sum(row["volume"] for row in base[-10:]) / min(10, len(base))
+        if (
+            breakout["close"] > resistance + 0.15 * atr
+            and average_volume > 0
+            and breakout["volume"] >= 1.1 * average_volume
+        ):
+            ranges.append({
+                "breakout_index": breakout_index,
+                "resistance": resistance,
+                "support": support,
+                "atr": atr,
+            })
+
+    if not ranges:
+        return {
+            "status": "no_valid_daily_range_breakout",
+            "score": 0,
+            "signal_ready": False,
+            "lookback": lookback,
+        }
+
+    setup = ranges[-1]
+    resistance = setup["resistance"]
+    support = setup["support"]
+    atr = setup["atr"]
+    breakout_index = setup["breakout_index"]
+    later = rows[breakout_index + 1:]
+    if not later:
+        return {
+            "status": "breakout_confirmed_waiting_for_pullback",
+            "score": 0,
+            "signal_ready": False,
+            "range_high": round(resistance, 4),
+            "range_low": round(support, 4),
+            "breakout_candle_index": breakout_index,
+            "atr14": round(atr, 4),
+        }
+
+    if any(row["close"] < resistance - 0.5 * atr for row in later):
+        return {
+            "status": "breakout_invalidated",
+            "score": 0,
+            "signal_ready": False,
+            "range_high": round(resistance, 4),
+            "range_low": round(support, 4),
+            "breakout_candle_index": breakout_index,
+            "atr14": round(atr, 4),
+        }
+
+    last = rows[-1]
+    retest = (
+        last["low"] <= resistance + 0.3 * atr
+        and last["low"] >= resistance - 0.5 * atr
+        and last["close"] >= resistance
+        and last["close"] > last["open"]
+    )
+    if retest:
+        return {
+            "status": "buy_setup_confirmed",
+            "score": 20,
+            "signal_ready": True,
+            "range_high": round(resistance, 4),
+            "range_low": round(support, 4),
+            "breakout_candle_index": breakout_index,
+            "retest_candle_index": len(rows) - 1,
+            "atr14": round(atr, 4),
+            "confirmation": "daily bullish retest close above former range resistance",
+            "signals_created": 0,
+            "trading_enabled": False,
+        }
+
+    return {
+        "status": "breakout_confirmed_waiting_for_pullback",
+        "score": 0,
+        "signal_ready": False,
+        "range_high": round(resistance, 4),
+        "range_low": round(support, 4),
+        "breakout_candle_index": breakout_index,
+        "last_close": round(last["close"], 4),
+        "atr14": round(atr, 4),
+        "signals_created": 0,
+        "trading_enabled": False,
+    }
+
+
 def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
     """Score technical structure and a conservative OHLCV-derived bullish OB.
 
