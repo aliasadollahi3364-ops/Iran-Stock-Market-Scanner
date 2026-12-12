@@ -13,6 +13,7 @@ from app.order_blocks import analyze_multi_timeframe_order_blocks, analyze_15m_o
 from app.technical_analysis import analyze_ohlcv, analyze_daily_range_breakout, analyze_15m_retest_confirmation
 from app.flow_analysis import analyze_investor_flow
 from app.scoring import combine_partial_scores
+from app.selection import score_short_term_setup
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
@@ -400,6 +401,52 @@ def short_term_entry_check(symbol: str, intraday_sessions: int = 20) -> dict:
             "signals_created": 0,
             "trading_enabled": False,
             "note": "Research-only diagnostic. No signal is sent and no order is placed. The 4h candle is anchored 09:00-13:00 Tehran time; only actual TSETMC trades are used.",
+        }
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if ("Invalid" in message or "sessions" in message or "Unsupported" in message) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+@app.get("/short-term-score-check")
+def short_term_score_check(symbol: str, intraday_sessions: int = 20) -> dict:
+    """Read-only 100-point short-term score from real 4h/1h/15m TSETMC data."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    if not 10 <= intraday_sessions <= 20:
+        raise HTTPException(status_code=400, detail="intraday_sessions must be between 10 and 20")
+    try:
+        data = TsetmcProvider().get_short_term_timeframes(symbol, intraday_sessions)
+        four_hour = analyze_multi_timeframe_order_blocks(data["four_hour"]["candles"])
+        one_hour = analyze_multi_timeframe_order_blocks(data["one_hour"]["candles"])
+        four_bull = four_hour.get("bullish")
+        one_bull = one_hour.get("bullish")
+        entry = None
+        if (
+            isinstance(four_bull, dict) and four_bull.get("status") == "valid_bullish_order_block"
+            and isinstance(one_bull, dict) and one_bull.get("status") == "valid_bullish_order_block"
+        ):
+            entry = analyze_15m_order_block_entry(
+                data["fifteen_minute"]["candles"], one_bull["zone_low"], one_bull["zone_high"]
+            )
+        score = score_short_term_setup(four_hour, one_hour, entry)
+        return {
+            "symbol": data["symbol"],
+            "name": data["name"],
+            "horizon": "short_term",
+            "timeframes": ["4h", "1h", "15m"],
+            "source": data["source"],
+            "sessions_loaded": data["sessions_loaded"],
+            "candles": {
+                "4h": data["four_hour"]["candles_count"],
+                "1h": data["one_hour"]["candles_count"],
+                "15m": data["fifteen_minute"]["candles_count"],
+            },
+            "four_hour_order_block": four_hour,
+            "one_hour_order_block": one_hour,
+            "entry_confirmation_15m": entry,
+            **score,
+            "signals_created": 0,
+            "trading_enabled": False,
         }
     except TsetmcError as exc:
         message = str(exc)
