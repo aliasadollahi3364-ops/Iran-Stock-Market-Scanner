@@ -30,3 +30,127 @@ def send_telegram(message: str) -> bool:
     except Exception:
         logger.exception("Telegram notification failed.")
         return False
+
+
+
+def _telegram_api(method: str, payload: dict, timeout: int = 35) -> dict:
+    import json
+    settings = get_settings()
+    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/{method}"
+    body = urllib.parse.urlencode(payload).encode()
+    request = urllib.request.Request(url, data=body, method="POST")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _format_demo_panel() -> str:
+    from app.storage import get_demo_account, get_open_signals, get_watchlist
+    account = get_demo_account()
+    watchlist = get_watchlist()
+    signals = get_open_signals()
+    invested = sum(
+        int(round(p["quantity"] * p["average_price_rial"] / 10))
+        for p in account["positions"]
+    )
+    lines = [
+        "📊 پنل حساب دمو شکارچی بورس",
+        f"سرمایه اولیه: {account['initial_balance_toman']:,} تومان",
+        f"موجودی نقد: {account['cash_balance_toman']:,} تومان",
+        f"بهای تمام‌شده سهام: {invested:,} تومان",
+        f"تعداد سهام موجود: {len(account['positions'])}",
+        f"سیگنال‌های باز: {len(signals)}",
+        "",
+        "ℹ️ سود و زیان لحظه‌ای پس از اتصال قیمت معتبر نمایش داده می‌شود.",
+        "معامله واقعی: غیرفعال",
+    ]
+    return "\n".join(lines)
+
+
+def _format_watchlist() -> str:
+    from app.storage import get_watchlist
+    items = get_watchlist()
+    if not items:
+        return "📌 هنوز نمادی در فهرست سهام انتخاب‌شده ثبت نشده است."
+    lines = [f"📌 سهام انتخاب‌شده ({len(items)} نماد):"]
+    for item in items[:30]:
+        lines.append(
+            f"• {item['symbol']} | {item['name']} | امتیاز: {item['score']}/100 | وضعیت: {item['status']}"
+        )
+    return "\n".join(lines)
+
+
+def _format_open_signals() -> str:
+    from app.storage import get_open_signals
+    items = get_open_signals()
+    if not items:
+        return "🔔 سیگنال باز: ۰\nهنوز سیگنال معتبری تولید نشده است."
+    lines = [f"🔔 سیگنال‌های باز: {len(items)}"]
+    for item in items[:20]:
+        lines.extend([
+            f"\n#{item['id']} {item['symbol']} - {item['name']}",
+            f"ورود: {item['entry_price_rial']:,.0f} ریال",
+            f"حد ضرر: {item['stop_loss_rial']:,.0f} ریال",
+            f"تارگت ۱: {item['target1_rial']:,.0f} ({'✅' if item['target1_hit'] else '⏳'})",
+            f"تارگت ۲: {item['target2_rial']:,.0f} ({'✅' if item['target2_hit'] else '⏳'})",
+            f"تارگت ۳: {item['target3_rial']:,.0f} ({'✅' if item['target3_hit'] else '⏳'})",
+            f"زمان ثبت: {item['created_at']}",
+        ])
+    return "\n".join(lines)
+
+
+def _handle_telegram_command(text: str) -> str | None:
+    command = text.strip().split()[0].split("@")[0].lower() if text.strip() else ""
+    if command in ("/start", "/help"):
+        return (
+            "🤖 پنل شکارچی بورس آماده است.\n"
+            "/panel - خلاصه حساب دمو\n"
+            "/account - موجودی و دارایی‌ها\n"
+            "/watchlist - سهام انتخاب‌شده\n"
+            "/signals - تعداد و جزئیات سیگنال‌های باز"
+        )
+    if command in ("/panel", "/account"):
+        return _format_demo_panel()
+    if command == "/watchlist":
+        return _format_watchlist()
+    if command == "/signals":
+        return _format_open_signals()
+    return None
+
+
+_listener_started = False
+
+
+def start_telegram_command_listener() -> None:
+    """Start a chat-restricted long-poll listener for read-only panel commands."""
+    global _listener_started
+    import threading
+    settings = get_settings()
+    if not settings.telegram_enabled or not settings.telegram_bot_token or not settings.telegram_chat_id:
+        return
+    if _listener_started:
+        return
+    _listener_started = True
+
+    def poll() -> None:
+        offset = None
+        while True:
+            try:
+                payload = {"timeout": 25, "allowed_updates": '["message"]'}
+                if offset is not None:
+                    payload["offset"] = offset
+                result = _telegram_api("getUpdates", payload, timeout=35)
+                for update in result.get("result", []):
+                    offset = max(offset or 0, int(update.get("update_id", 0)) + 1)
+                    message = update.get("message") or {}
+                    chat_id = str((message.get("chat") or {}).get("id", ""))
+                    if chat_id != str(settings.telegram_chat_id):
+                        continue
+                    reply = _handle_telegram_command((message.get("text") or ""))
+                    if reply:
+                        send_telegram(reply)
+            except Exception:
+                logger.exception("Telegram command listener encountered an error.")
+                time.sleep(5)
+
+    import time
+    threading.Thread(target=poll, name="telegram-panel-listener", daemon=True).start()
