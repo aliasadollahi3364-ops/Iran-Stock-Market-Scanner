@@ -161,6 +161,60 @@ class TsetmcProvider:
         # Do not fabricate OHLCV or convert daily data into intraday candles.
         return []
 
+    def get_daily_history(self, ins_code: str, limit: int = 260) -> list[dict[str, Any]]:
+        """Fetch real daily OHLCV history from TSETMC closing-price records."""
+        if not str(ins_code).isdecimal():
+            raise TsetmcError("Invalid TSETMC instrument code")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+            raise TsetmcError("Daily history limit must be between 1 and 1000")
+
+        url = (
+            "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceDailyList/"
+            f"{ins_code}/{limit}"
+        )
+        data = self._get_json(url)
+        rows = data.get("closingPriceDaily")
+        if not isinstance(rows, list):
+            raise TsetmcError("TSETMC daily closing-price list is missing")
+
+        by_date: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                raw_date = str(int(row["dEven"]))
+                from datetime import datetime
+                date_value = datetime.strptime(raw_date, "%Y%m%d").date()
+                open_price = float(row["priceFirst"])
+                high_price = float(row["priceMax"])
+                low_price = float(row["priceMin"])
+                close_price = float(row["pClosing"])
+                volume = int(float(row["qTotTran5J"]))
+                trade_count = int(float(row.get("zTotTran") or 0))
+                if min(open_price, high_price, low_price, close_price) <= 0:
+                    continue
+                if low_price > min(open_price, close_price) or high_price < max(open_price, close_price):
+                    continue
+                if low_price > high_price or volume < 0 or trade_count < 0:
+                    continue
+                by_date[date_value.isoformat()] = {
+                    "date": date_value.isoformat(),
+                    "open": open_price,
+                    "high": high_price,
+                    "low": low_price,
+                    "close": close_price,
+                    "volume": volume,
+                    "trade_count": trade_count,
+                    "source": "TSETMC daily closing-price history",
+                }
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+
+        candles = [by_date[key] for key in sorted(by_date)]
+        if not candles:
+            raise TsetmcError("No valid daily OHLCV rows were returned for this instrument")
+        return candles
+
     def get_intraday_trades(self, ins_code: str, date_yyyymmdd: str) -> list[dict[str, Any]]:
         """Fetch individual trades for one instrument and Gregorian date."""
         if not str(ins_code).isdecimal():
