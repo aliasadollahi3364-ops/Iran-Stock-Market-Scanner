@@ -105,6 +105,7 @@ def search_latest_statement(symbol: str) -> dict:
         "title": title,
         "tracing_no": str(letter.get("TracingNo", "")),
         "published_at": str(letter.get("PublishDateTime", "")),
+        "period_end_raw": str(letter.get("YearEndToDate", "")),
         "letter_serial": serial,
         "report_url": report_url,
         "excel_base_url": f"{EXCEL_BASE}/{serial}",
@@ -190,11 +191,59 @@ def _extract_fields(html: str, sheet: int) -> dict:
     return found
 
 
+def _jalali_to_gregorian(value: str) -> str | None:
+    digits = _norm(value).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    match = re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", digits)
+    if not match:
+        return None
+    jy, jm, jd = map(int, match.groups())
+    if not (1200 <= jy <= 1500 and 1 <= jm <= 12 and 1 <= jd <= 31):
+        return None
+    jy += 1595
+    days = -355668 + 365 * jy + (jy // 33) * 8 + ((jy % 33 + 3) // 4) + jd
+    days += (jm - 1) * 31 if jm <= 6 else 186 + (jm - 7) * 30
+    gy = 400 * (days // 146097)
+    days %= 146097
+    if days > 36524:
+        gy += 100 * ((days - 1) // 36524)
+        days = (days - 1) % 36524
+        if days >= 365:
+            gy += days // 365
+            days %= 365
+    gy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        gy += (days - 1) // 365
+        days = (days - 1) % 365
+    gd = days + 1
+    leap = (gy % 4 == 0 and gy % 100 != 0) or gy % 400 == 0
+    month_days = [31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    gm = 1
+    while gm <= 12 and gd > month_days[gm - 1]:
+        gd -= month_days[gm - 1]
+        gm += 1
+    if gm > 12:
+        return None
+    return f"{gy:04d}-{gm:02d}-{gd:02d}"
+
+
+def _detect_unit(html_documents: list[str]) -> str:
+    text = _norm(" ".join(html_documents))
+    if "میلیون ریال" in text:
+        return "million_rial"
+    if "هزار ریال" in text:
+        return "thousand_rial"
+    if re.search(r"(?:مبالغ|ارقام|واحد) به ریال", text):
+        return "rial"
+    return "unknown_from_report_html"
+
+
 def fetch_latest_normalized_statement(symbol: str) -> dict:
     filing = search_latest_statement(symbol)
     if filing["status"] != "found":
         return filing
     values = {}
+    html_documents = []
     for sheet, fields in (
         (0, {"total_assets", "total_liabilities", "equity"}),
         (2, {"revenue", "gross_profit", "operating_profit", "net_profit"}),
@@ -205,12 +254,15 @@ def fetch_latest_normalized_statement(symbol: str) -> dict:
         content_type = response.headers.get("Content-Type", "").lower()
         if "html" not in content_type and not response.text.lstrip().lower().startswith(("<!doctype", "<html", "<table")):
             continue
+        html_documents.append(response.text)
         extracted = _extract_fields(response.text, sheet)
         for key in fields:
             if key in extracted:
                 values[key] = extracted[key]
     required = set(FIELD_LABELS)
     missing = sorted(required - set(values))
+    unit = _detect_unit(html_documents)
+    period_end = _jalali_to_gregorian(filing.get("period_end_raw", ""))
     if missing:
         return {
             **{key: value for key, value in filing.items() if key != "letter_serial"},
@@ -218,6 +270,8 @@ def fetch_latest_normalized_statement(symbol: str) -> dict:
             "missing_fields": missing,
             "extracted_fields": sorted(values),
             "source_url": filing["report_url"],
+            "period_end": period_end,
+            "unit": unit,
             "note": "ساختار جدول‌های کدال کامل استخراج نشد؛ هیچ امتیاز بنیادی تولید نشد.",
         }
     return {
@@ -225,8 +279,9 @@ def fetch_latest_normalized_statement(symbol: str) -> dict:
         "status": "statement_extracted",
         "financials": values,
         "source_url": filing["report_url"],
+        "period_end": period_end,
         "currency": "IRR",
-        "unit": "unknown_from_report_html",
+        "unit": unit,
         "statement_basis": "consolidated" if filing["consolidated"] else "separate",
-        "note": "واحد گزارش باید از متن رسمی صورت مالی استخراج و تأیید شود؛ تا آن زمان امتیاز بنیادی محاسبه نمی‌شود.",
+        "note": "اگر تاریخ پایان دوره یا واحد پول از گزارش رسمی قابل تشخیص نباشد، امتیاز بنیادی محاسبه نمی‌شود.",
     }
