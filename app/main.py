@@ -9,7 +9,7 @@ from app.scanner import run_scan
 from app.notifier import send_telegram, start_telegram_command_listener
 from app.providers.tsetmc import TsetmcProvider, TsetmcError
 from app.timeframes import build_weekly_candles
-from app.technical_analysis import analyze_ohlcv
+from app.technical_analysis import analyze_ohlcv, analyze_daily_range_breakout
 from app.flow_analysis import analyze_investor_flow
 from app.scoring import combine_partial_scores
 
@@ -313,6 +313,31 @@ def technical_check(
         raise HTTPException(status_code=status_code, detail=message) from exc
 
 
+@app.get("/daily-range-check")
+def daily_range_check(symbol: str, lookback: int = 20) -> dict:
+    """Read-only D1 range breakout and retest diagnostic."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    if not 10 <= lookback <= 60:
+        raise HTTPException(status_code=400, detail="lookback must be between 10 and 60")
+    try:
+        daily = TsetmcProvider().get_daily_candles(symbol=symbol, limit=260)
+        result = analyze_daily_range_breakout(daily["candles"], lookback)
+        return {
+            **result,
+            "symbol": daily["symbol"],
+            "name": daily["name"],
+            "timeframe": "D1",
+            "source": "TSETMC real daily OHLCV",
+            "signals_created": 0,
+            "trading_enabled": False,
+        }
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if ("Invalid" in message or "limit" in message) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
 @app.get("/stock-score-check")
 def stock_score_check(symbol: str, horizon: str = "long_term", flow_sessions: int = 20) -> dict:
     """Read-only complete 100-point score for long-term stocks using real TSETMC data."""
@@ -332,13 +357,30 @@ def stock_score_check(symbol: str, horizon: str = "long_term", flow_sessions: in
         daily = provider.get_daily_candles(symbol=symbol, limit=520)
         weekly = build_weekly_candles(daily["candles"])
         technical = analyze_ohlcv(weekly)
-        flow_data = provider.get_client_type_history_for_symbol(symbol, flow_sessions)
-        flow_rows = [
-            {"date": item["date"], "individual": item["individual"]}
-            for item in flow_data["history"]
-        ]
-        flow = analyze_investor_flow(flow_rows)
-        combined = combine_partial_scores(technical, flow)
+        daily_range = analyze_daily_range_breakout(daily["candles"], lookback=20)
+        if daily_range.get("score") is None:
+            combined = {
+                "status": "insufficient_data",
+                "final_score": None,
+                "maximum_available_points": 100,
+                "ranking_enabled": False,
+                "reason": "validated D1 range analysis is unavailable",
+            }
+        else:
+            technical["components"]["breakout_pullback"] = daily_range["score"]
+            technical["technical_points"] = sum(
+                value for value in technical["components"].values() if value is not None
+            )
+            technical["technical_percent"] = round(
+                technical["technical_points"] / technical["technical_max_points"] * 100, 1
+            )
+            flow_data = provider.get_client_type_history_for_symbol(symbol, flow_sessions)
+            flow_rows = [
+                {"date": item["date"], "individual": item["individual"]}
+                for item in flow_data["history"]
+            ]
+            flow = analyze_investor_flow(flow_rows)
+            combined = combine_partial_scores(technical, flow)
         return {
             "symbol": daily["symbol"],
             "name": daily["name"],
@@ -349,7 +391,8 @@ def stock_score_check(symbol: str, horizon: str = "long_term", flow_sessions: in
             "weekly_candles_count": len(weekly),
             "flow_sessions_count": flow_data["sessions_count"],
             "technical": technical,
-            "investor_flow": flow,
+            "daily_range": daily_range,
+            "investor_flow": flow if "flow" in locals() else None,
             **combined,
             "signals_created": 0,
             "trading_enabled": False,
