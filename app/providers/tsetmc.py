@@ -429,12 +429,18 @@ class TsetmcProvider:
     @staticmethod
     def build_ohlcv(trades: list[dict[str, Any]], interval_minutes: int = 15) -> list[dict[str, Any]]:
         """Aggregate real timestamped trades into fixed intraday OHLCV candles."""
-        if interval_minutes not in (5, 15, 30, 60):
+        if interval_minutes not in (5, 15, 30, 60, 240):
             raise TsetmcError("Unsupported candle interval")
         buckets: dict[int, list[dict[str, Any]]] = {}
         for trade in trades:
             minute = int(trade["minutes_since_midnight"])
-            bucket = (minute // interval_minutes) * interval_minutes
+            if interval_minutes == 240:
+                # Anchor the four-hour chart bar to Tehran's 09:00 session open.
+                if minute < 540 or minute >= 780:
+                    continue
+                bucket = 540
+            else:
+                bucket = (minute // interval_minutes) * interval_minutes
             buckets.setdefault(bucket, []).append(trade)
 
         candles: list[dict[str, Any]] = []
@@ -462,7 +468,7 @@ class TsetmcProvider:
 
         if isinstance(sessions, bool) or not isinstance(sessions, int) or not 3 <= sessions <= 20:
             raise TsetmcError("Intraday sessions must be between 3 and 20")
-        if interval_minutes not in (5, 15, 30, 60):
+        if interval_minutes not in (5, 15, 30, 60, 240):
             raise TsetmcError("Unsupported candle interval")
 
         matches = [
@@ -508,9 +514,10 @@ class TsetmcProvider:
                 sessions_loaded += 1
 
         all_candles.sort(key=lambda item: (item["date"], item["time"]))
-        if len(all_candles) < 50:
+        minimum_candles = 20 if interval_minutes == 240 else 50
+        if len(all_candles) < minimum_candles:
             raise TsetmcError(
-                f"Only {len(all_candles)} completed real intraday candles were returned; at least 50 are required"
+                f"Only {len(all_candles)} completed real intraday candles were returned; at least {minimum_candles} are required"
             )
         return {
             "status": "connected",
@@ -529,6 +536,75 @@ class TsetmcProvider:
             "note": "Only completed candles aggregated from actual trades are included; missing intervals and unavailable sessions are not fabricated.",
         }
 
+    def get_short_term_timeframes(
+        self, symbol: str, sessions: int = 20
+    ) -> dict[str, Any]:
+        """Fetch each real trade session once and build 1h and session-anchored 4h bars."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        if isinstance(sessions, bool) or not isinstance(sessions, int) or not 10 <= sessions <= 20:
+            raise TsetmcError("Short-term history sessions must be between 10 and 20")
+        matches = [
+            item for item in self.get_symbols()
+            if item["symbol"] == symbol.strip()
+            and item.get("instrument_type") == "common_stock"
+        ]
+        if len(matches) != 1:
+            raise TsetmcError("Common-stock symbol was not found uniquely in TSETMC market watch")
+        instrument = matches[0]
+        daily = self.get_daily_history(instrument["ins_code"], limit=260)
+        dates = [item["date"].replace("-", "") for item in daily[-sessions:]]
+        if len(dates) < 10:
+            raise TsetmcError("Fewer than ten daily sessions are available for short-term history")
+        tehran_now = datetime.now(ZoneInfo("Asia/Tehran"))
+        today = tehran_now.strftime("%Y%m%d")
+        current_minute = tehran_now.hour * 60 + tehran_now.minute
+        one_hour: list[dict[str, Any]] = []
+        four_hour: list[dict[str, Any]] = []
+        trades_total = 0
+        sessions_loaded = 0
+        for date_value in dates:
+            try:
+                trades = self.get_intraday_trades(instrument["ins_code"], date_value)
+            except TsetmcError:
+                continue
+            trades_total += len(trades)
+            bars_1h = self.build_ohlcv(trades, 60)
+            bars_4h = self.build_ohlcv(trades, 240)
+            if date_value == today:
+                bars_1h = [
+                    bar for bar in bars_1h
+                    if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= current_minute
+                ]
+                bars_4h = [bar for bar in bars_4h if 780 <= current_minute]
+            one_hour.extend({**bar, "date": date_value} for bar in bars_1h)
+            four_hour.extend({**bar, "date": date_value} for bar in bars_4h)
+            if bars_1h:
+                sessions_loaded += 1
+        one_hour.sort(key=lambda item: (item["date"], item["time"]))
+        four_hour.sort(key=lambda item: (item["date"], item["time"]))
+        if len(one_hour) < 50:
+            raise TsetmcError(f"Only {len(one_hour)} completed real 1h candles were returned; at least 50 are required")
+        if len(four_hour) < 20:
+            raise TsetmcError(f"Only {len(four_hour)} completed real 4h session candles were returned; at least 20 are required")
+        return {
+            "status": "connected",
+            "source": "TSETMC individual trades",
+            "symbol": instrument["symbol"],
+            "name": instrument["name"],
+            "requested_sessions": sessions,
+            "sessions_loaded": sessions_loaded,
+            "trades_received": trades_total,
+            "one_hour": {"timeframe": "1h", "candles_count": len(one_hour), "candles": one_hour},
+            "four_hour": {
+                "timeframe": "4h",
+                "candles_count": len(four_hour),
+                "candles": four_hour,
+                "bar_definition": "09:00-13:00 Tehran session-anchored four-hour bar",
+            },
+            "note": "Both timeframes use real individual trades; 4h session bars complete at 13:00 Tehran time.",
+        }
     def get_intraday_candles(
         self, symbol: str, date_yyyymmdd: str, interval_minutes: int = 15
     ) -> dict[str, Any]:
