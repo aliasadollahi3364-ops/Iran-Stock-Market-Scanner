@@ -17,7 +17,7 @@ class CodalClientTests(unittest.TestCase):
         self.assertEqual(_jalali_to_gregorian('۱۴۰۵/۰۶/۳۱'), '2026-09-22')
     def test_extracts_only_recognized_statement_rows(self):
         html = '''<table>
-        <tr><td>درآمدهای عملیاتی</td><td>۱۰۰۰</td><td>۸۰۰</td></tr>
+        <tr><td>۱</td><td>درآمدهای عملیاتی</td><td>۱۰۰۰</td><td>۸۰۰</td></tr>
         <tr><td>سود ناخالص</td><td>۳۰۰</td><td>۲۰۰</td></tr>
         <tr><td>متن غیرمالی</td><td>۹۹۹۹</td></tr>
         </table>'''
