@@ -21,6 +21,7 @@ from app.selection_scheduler import selection_scheduler_loop
 from app.news_scheduler import official_news_scheduler_loop
 from app.official_news import get_recent_official_news, poll_configured_official_feeds
 from app.fundamentals import analyze_fundamentals
+from app.codal_client import fetch_latest_normalized_statement, CodalError
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
@@ -136,7 +137,7 @@ def poll_official_news() -> dict:
         raise HTTPException(status_code=503, detail="No official RSS feed URLs are configured")
     return poll_configured_official_feeds()
 
-@app.post("/fundamentals/analyze")
+@app.get("/fundamentals/codal-check")\ndef fundamentals_codal_check(symbol: str) -> dict:\n    """Read-only diagnostic: find latest Codal statement and extract only recognized table values."""\n    try:\n        result = fetch_latest_normalized_statement(symbol)\n        if result.get("status") != "statement_extracted":\n            return {**result, "fundamentals_score": None, "trade_signal": False}\n        financials = result["financials"]\n        analysis_input = {\n            "period_end": result.get("period_end", ""),\n            **financials,\n            "source_url": result.get("source_url", ""),\n            "currency": result.get("currency", ""),\n            "unit": result.get("unit", "unknown"),\n            "statement_basis": result.get("statement_basis", ""),\n        }\n        analysis = analyze_fundamentals(analysis_input)\n        return {**result, "fundamentals": analysis, "trade_signal": False}\n    except (ValueError, CodalError) as exc:\n        raise HTTPException(status_code=502, detail=str(exc)) from exc\n\n@app.post("/fundamentals/analyze")
 def fundamentals_analyze(payload: dict) -> dict:
     """Analyze normalized financial statement values supplied with official Codal provenance."""
     current = payload.get("current")
