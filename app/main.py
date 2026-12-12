@@ -9,6 +9,7 @@ from app.scanner import run_scan
 from app.notifier import send_telegram, start_telegram_command_listener
 from app.providers.tsetmc import TsetmcProvider, TsetmcError
 from app.timeframes import build_weekly_candles
+from app.order_blocks import analyze_multi_timeframe_order_blocks, analyze_15m_order_block_entry
 from app.technical_analysis import analyze_ohlcv, analyze_daily_range_breakout, analyze_15m_retest_confirmation
 from app.flow_analysis import analyze_investor_flow
 from app.scoring import combine_partial_scores
@@ -337,6 +338,73 @@ def daily_range_check(symbol: str, lookback: int = 20) -> dict:
         status_code = 400 if ("Invalid" in message or "limit" in message) else 502
         raise HTTPException(status_code=status_code, detail=message) from exc
 
+
+@app.get("/short-term-entry-check")
+def short_term_entry_check(symbol: str, intraday_sessions: int = 20) -> dict:
+    """Read-only 4h/1h order-block confluence with real 15m entry confirmation."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    if not 10 <= intraday_sessions <= 20:
+        raise HTTPException(status_code=400, detail="intraday_sessions must be between 10 and 20")
+    try:
+        data = TsetmcProvider().get_short_term_timeframes(symbol, intraday_sessions)
+        four_hour = analyze_multi_timeframe_order_blocks(data["four_hour"]["candles"])
+        one_hour = analyze_multi_timeframe_order_blocks(data["one_hour"]["candles"])
+        fifteen_minute = data["fifteen_minute"]
+        four_bull = four_hour.get("bullish")
+        one_bull = one_hour.get("bullish")
+        four_valid = isinstance(four_bull, dict) and four_bull.get("status") == "valid_bullish_order_block"
+        one_valid = isinstance(one_bull, dict) and one_bull.get("status") == "valid_bullish_order_block"
+        confluence = False
+        overlap = None
+        confluence_status = "missing_valid_bullish_order_block"
+        if four_valid and one_valid:
+            overlap_low = max(float(four_bull["zone_low"]), float(one_bull["zone_low"]))
+            overlap_high = min(float(four_bull["zone_high"]), float(one_bull["zone_high"]))
+            gap = max(0.0, overlap_low - overlap_high)
+            allowance = 0.5 * float(four_hour["atr14"])
+            confluence = overlap_low <= overlap_high or gap <= allowance
+            confluence_status = "4h_1h_bullish_OB_confluence" if confluence else "4h_1h_OB_zones_not_aligned"
+            overlap = {
+                "zone_low": round(overlap_low, 4),
+                "zone_high": round(overlap_high, 4),
+                "zones_overlap": overlap_low <= overlap_high,
+                "gap": round(gap, 4),
+                "maximum_allowed_gap": round(allowance, 4),
+            }
+        entry = None
+        if confluence:
+            entry = analyze_15m_order_block_entry(
+                fifteen_minute["candles"], one_bull["zone_low"], one_bull["zone_high"]
+            )
+        return {
+            "status": "entry_ready" if entry and entry.get("signal_ready") else "waiting_for_15m_or_OB_confluence",
+            "symbol": data["symbol"],
+            "name": data["name"],
+            "timeframes": ["4h", "1h", "15m"],
+            "source": data["source"],
+            "sessions_loaded": data["sessions_loaded"],
+            "candles": {
+                "4h": data["four_hour"]["candles_count"],
+                "1h": data["one_hour"]["candles_count"],
+                "15m": data["fifteen_minute"]["candles_count"],
+            },
+            "order_blocks": {
+                "4h": four_hour,
+                "1h": one_hour,
+                "bearish_blocks_are_resistance_context": True,
+            },
+            "confluence": {"status": confluence_status, "aligned": confluence, "details": overlap},
+            "entry_confirmation_15m": entry,
+            "entry_ready": bool(entry and entry.get("signal_ready")),
+            "signals_created": 0,
+            "trading_enabled": False,
+            "note": "Research-only diagnostic. No signal is sent and no order is placed. The 4h candle is anchored 09:00-13:00 Tehran time; only actual TSETMC trades are used.",
+        }
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if ("Invalid" in message or "sessions" in message or "Unsupported" in message) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
 
 @app.get("/long-term-entry-check")
 def long_term_entry_check(symbol: str, intraday_sessions: int = 10) -> dict:
