@@ -358,7 +358,9 @@ def stock_score_check(symbol: str, horizon: str = "long_term", flow_sessions: in
         weekly = build_weekly_candles(daily["candles"])
         technical = analyze_ohlcv(weekly)
         daily_range = analyze_daily_range_breakout(daily["candles"], lookback=20)
-        if daily_range.get("score") is None:
+        flow_data = None
+        flow = None
+        if daily_range.get("score") is None or technical.get("status") != "partial_technical_analysis":
             combined = {
                 "status": "insufficient_data",
                 "final_score": None,
@@ -387,12 +389,12 @@ def stock_score_check(symbol: str, horizon: str = "long_term", flow_sessions: in
             "horizon": horizon,
             "timeframe": "weekly",
             "technical_source": "TSETMC daily OHLCV aggregated to weekly",
-            "flow_source": flow_data["source"],
+            "flow_source": flow_data["source"] if flow_data else None,
             "weekly_candles_count": len(weekly),
-            "flow_sessions_count": flow_data["sessions_count"],
+            "flow_sessions_count": flow_data["sessions_count"] if flow_data else 0,
             "technical": technical,
             "daily_range": daily_range,
-            "investor_flow": flow if "flow" in locals() else None,
+            "investor_flow": flow,
             **combined,
             "signals_created": 0,
             "trading_enabled": False,
