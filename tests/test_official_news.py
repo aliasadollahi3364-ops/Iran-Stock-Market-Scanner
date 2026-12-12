@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch, Mock
 import requests
 
-from app.official_news import _allowed_feed_url, parse_feed, fetch_official_feed
+from app.official_news import _allowed_feed_url, parse_feed, fetch_official_feed, fetch_media_feed
 
 
 class OfficialNewsTests(unittest.TestCase):
@@ -34,6 +34,17 @@ class OfficialNewsTests(unittest.TestCase):
         self.assertEqual(item['classification'], 'official_supervisor_feed')
         self.assertEqual(item['link'], 'https://www.tsetmc.com/message/1')
 
+    def test_media_feed_is_separately_classified_as_non_official(self):
+        xml = '''<rss><channel><item><title>گزارش بازار</title><description>خبر اقتصادی</description>
+        <link>https://www.irna.ir/news/123</link></item></channel></rss>'''
+        item = parse_feed(xml, 'media_irna', 'https://www.irna.ir/rss/tp/20')[0]
+        self.assertEqual(item['classification'], 'media_report_not_official')
+
+    @patch('app.official_news.requests.get')
+    def test_media_feed_host_must_match_named_source(self, get):
+        with self.assertRaises(ValueError):
+            fetch_media_feed('irna', 'https://evil.example/rss')
+        get.assert_not_called()
     @patch('app.official_news.requests.get')
     def test_feed_fetch_requires_allowed_url_before_network(self, get):
         with self.assertRaises(ValueError):
