@@ -154,6 +154,52 @@ def _format_news() -> str:
     return "\n".join(lines)[:3900]
 
 
+def _format_fundamentals(symbol: str) -> str:
+    from app.codal_client import CodalError, fetch_latest_normalized_statement
+    from app.fundamentals import analyze_fundamentals
+    try:
+        result = fetch_latest_normalized_statement(symbol)
+    except (CodalError, ValueError) as exc:
+        return f"⚠️ دریافت کدال برای {symbol} ناموفق بود: {str(exc)[:250]}"
+    if result.get("status") != "statement_extracted":
+        missing = ",".join(result.get("missing_fields", []))
+        return (
+            f"📑 تحلیل بنیادی {symbol}: داده کامل استخراج نشد.\n"
+            f"وضعیت: {result.get('status', 'نامشخص')}\n"
+            f"اقلام ناقص: {missing or 'نامشخص'}\n"
+            "امتیاز صادر نشد؛ معامله واقعی و سیگنال خودکار غیرفعال است."
+        )
+    if not result.get("period_end") or "unknown" in str(result.get("unit", "")).lower():
+        return (
+            f"📑 گزارش کدال {symbol} دریافت شد، اما تاریخ دوره یا واحد مالی قابل تأیید نیست؛ "
+            "امتیاز بنیادی صادر نشد."
+        )
+    analysis = analyze_fundamentals({
+        "period_end": result["period_end"],
+        **result["financials"],
+        "source_url": result["source_url"],
+        "currency": result["currency"],
+        "unit": result["unit"],
+        "statement_basis": result["statement_basis"],
+    })
+    if analysis.get("status") != "analyzed":
+        return f"📑 تحلیل بنیادی {symbol}: امتیاز صادر نشد ({analysis.get('status')})."
+    profitability = analysis["profitability"]
+    leverage = analysis["leverage"]
+    return "\n".join([
+        f"📑 بررسی بنیادی {symbol}",
+        f"دوره: {result['period_end']} | {'حسابرسی‌شده' if result.get('audited') else 'حسابرسی‌نشده/نامشخص'}",
+        f"حاشیه سود ناخالص: {profitability['gross_margin']}",
+        f"حاشیه سود عملیاتی: {profitability['operating_margin']}",
+        f"حاشیه سود خالص: {profitability['net_margin']}",
+        f"بدهی به دارایی: {leverage['debt_to_assets']}",
+        f"جریان نقد عملیاتی مثبت: {'بله' if analysis['cash_flow']['positive'] else 'خیر'}",
+        f"امتیاز غربالگری بنیادی: {analysis['score']}/100",
+        "این امتیاز به‌تنهایی سیگنال خرید یا فروش نیست.",
+        result.get("source_url", ""),
+    ])[:3900]
+
+
 def _handle_telegram_command(text: str) -> str | None:
     command = text.strip().split()[0].split("@")[0].lower() if text.strip() else ""
     if command in ("/start", "/help"):
@@ -163,7 +209,8 @@ def _handle_telegram_command(text: str) -> str | None:
             "/account - موجودی و دارایی‌ها\n"
             "/watchlist - سهام انتخاب‌شده\n"
             "/signals - تعداد و جزئیات سیگنال‌های باز\n"
-            "/news - آخرین خبرهای رسمی و رسانه‌ای"
+            "/news - آخرین خبرهای رسمی و رسانه‌ای\n"
+            "/fundamentals نماد - بررسی بنیادی آخرین صورت مالی کدال"
         )
     if command in ("/panel", "/account"):
         return _format_demo_panel()
@@ -173,6 +220,11 @@ def _handle_telegram_command(text: str) -> str | None:
         return _format_open_signals()
     if command == "/news":
         return _format_news()
+    if command == "/fundamentals":
+        parts = text.strip().split(maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            return "نماد را وارد کنید؛ نمونه: /fundamentals فولاد"
+        return _format_fundamentals(parts[1].strip())
     return None
 
 
