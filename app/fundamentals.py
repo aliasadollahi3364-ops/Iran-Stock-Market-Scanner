@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import math
+from urllib.parse import urlparse
 from datetime import date
 
 REQUIRED_FIELDS = (
     "period_end", "revenue", "gross_profit", "operating_profit",
     "net_profit", "total_assets", "total_liabilities", "equity",
-    "operating_cash_flow",
+    "operating_cash_flow", "source_url", "currency", "unit", "statement_basis",
 )
 
 
@@ -53,6 +54,11 @@ def analyze_fundamentals(current: dict, previous: dict | None = None) -> dict:
         }
     if not _valid_period(current.get("period_end")):
         return {"status": "invalid_period", "score": None, "trade_signal": False}
+    parsed_source = urlparse(str(current.get("source_url", "")))
+    if parsed_source.scheme != "https" or (parsed_source.hostname or "").lower() not in {"codal.ir", "www.codal.ir"}:
+        return {"status": "unverified_source", "score": None, "trade_signal": False}
+    if not all(str(current.get(key, "")).strip() for key in ("currency", "unit", "statement_basis")):
+        return {"status": "missing_comparability_metadata", "score": None, "trade_signal": False}
     values = {field: _number(current.get(field)) for field in REQUIRED_FIELDS if field != "period_end"}
     invalid = [field for field, value in values.items() if value is None]
     if invalid:
@@ -106,7 +112,10 @@ def analyze_fundamentals(current: dict, previous: dict | None = None) -> dict:
                     ),
                     "comparison_period_end": previous["period_end"],
                 }
-                previous_status = "comparable_period_values_supplied",
+                previous_status = "comparable_period_values_supplied"
+                if any(previous.get(key) != current.get(key) for key in ("currency", "unit", "statement_basis")):
+                    growth = None
+                    previous_status = "incomparable_currency_unit_or_basis"
     return {
         "status": "analyzed",
         "period_end": current["period_end"],
