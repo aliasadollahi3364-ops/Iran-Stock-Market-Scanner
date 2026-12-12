@@ -8,6 +8,7 @@ from app.storage import (
 from app.scanner import run_scan
 from app.notifier import send_telegram, start_telegram_command_listener
 from app.providers.tsetmc import TsetmcProvider, TsetmcError
+from app.timeframes import build_weekly_candles
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
@@ -238,6 +239,39 @@ def daily_check(
         status_code = 400 if (
             "Invalid" in message or "limit" in message
         ) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
+@app.get("/weekly-check")
+def weekly_check(
+    symbol: str,
+    limit: int = 520,
+) -> dict:
+    """Read-only weekly OHLCV diagnostic aggregated from real daily TSETMC data."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    try:
+        daily = TsetmcProvider().get_daily_candles(symbol=symbol, limit=limit)
+        weekly = build_weekly_candles(daily["candles"])
+        if not weekly:
+            raise TsetmcError("No valid weekly candles could be aggregated")
+        return {
+            "status": "connected",
+            "source": "TSETMC daily candles aggregated to Iranian trading weeks",
+            "symbol": daily["symbol"],
+            "name": daily["name"],
+            "daily_candles_count": len(daily["candles"]),
+            "weekly_candles_count": len(weekly),
+            "first_week": weekly[0]["week_start"],
+            "last_week": weekly[-1]["week_start"],
+            "candles": weekly,
+            "signals_created": 0,
+            "trading_enabled": False,
+            "note": "Weeks start on Saturday. The last week may be incomplete; only returned daily sessions are included.",
+        }
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if ("Invalid" in message or "limit" in message) else 502
         raise HTTPException(status_code=status_code, detail=message) from exc
 
 
