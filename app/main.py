@@ -311,6 +311,55 @@ def technical_check(
         raise HTTPException(status_code=status_code, detail=message) from exc
 
 
+@app.get("/flow-check")
+def flow_check(symbol: str, date: str) -> dict:
+    """Read-only daily حقیقی/حقوقی flow and average-trader-strength diagnostic."""
+    if not settings.tsetmc_enabled:
+        raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
+    try:
+        result = TsetmcProvider().get_client_type(symbol=symbol, date_yyyymmdd=date)
+        individual = result["individual"]
+        buy_count = individual["buy_count"]
+        sell_count = individual["sell_count"]
+        buy_average = (
+            individual["buy_value_rial"] / buy_count if buy_count > 0 else None
+        )
+        sell_average = (
+            individual["sell_value_rial"] / sell_count if sell_count > 0 else None
+        )
+        strength_ratio = (
+            buy_average / sell_average
+            if buy_average is not None and sell_average not in (None, 0)
+            else None
+        )
+        net_flow_rial = (
+            individual["buy_value_rial"] - individual["sell_value_rial"]
+        )
+        return {
+            **result,
+            "individual": {
+                **individual,
+                "average_buy_value_per_buyer_rial": buy_average,
+                "average_sell_value_per_seller_rial": sell_average,
+                "buyer_to_seller_average_value_ratio": strength_ratio,
+                "net_money_flow_rial": net_flow_rial,
+                "net_money_flow_toman": net_flow_rial / 10,
+            },
+            "signals_created": 0,
+            "trading_enabled": False,
+            "note": (
+                "Daily حقیقی/حقوقی totals only. This is not intraday order flow; "
+                "a missing ratio means the required buyer/seller count or value was zero."
+            ),
+        }
+    except TsetmcError as exc:
+        message = str(exc)
+        status_code = 400 if (
+            "Invalid" in message or "Date must" in message
+        ) else 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+
+
 @app.get("/intraday-check")
 def intraday_check(
     symbol: str,
