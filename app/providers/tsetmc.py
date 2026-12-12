@@ -572,7 +572,10 @@ class TsetmcProvider:
                 continue
             trades_total += len(trades)
             bars_15m = self.build_ohlcv(trades, 15)
-            bars_1h = self.build_ohlcv(trades, 60)
+            bars_1h = [
+                bar for bar in self.build_ohlcv(trades, 60)
+                if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= 12 * 60 + 30
+            ]
             bars_4h = self.build_ohlcv(trades, 240)
             if date_value == today:
                 bars_15m = [
