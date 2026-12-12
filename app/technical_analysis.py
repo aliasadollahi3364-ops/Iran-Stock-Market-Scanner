@@ -87,9 +87,9 @@ def analyze_ohlcv(candles: list[dict[str, Any]]) -> dict[str, Any]:
     breakout = 0
     if last_close > previous_high:
         breakout = 20
-    elif last["low"] <= previous_high * 1.015 and last_close >= previous_high:
+    elif last["low"] <= previous_high * 1.015 and last_close >= previous_high * 0.985:
         breakout = 16
-    elif last_close >= previous_high * 0.985:
+    elif last_close >= previous_high * 0.97:
         breakout = 10
     elif last_close > previous_low:
         breakout = 5
