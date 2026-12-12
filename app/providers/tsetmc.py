@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 import urllib.error
 import urllib.request
 from typing import Any
@@ -42,18 +43,44 @@ def _flatten(row: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _first(row: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        value = row.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
 class TsetmcProvider:
     """Read-only TSETMC market-watch adapter. It never places orders."""
 
     def _get_json(self, url: str) -> dict[str, Any]:
-        request = urllib.request.Request(url, headers=HEADERS, method="GET")
-        try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                raw = response.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            raise TsetmcError(f"TSETMC HTTP status {exc.code}") from exc
-        except Exception as exc:
-            raise TsetmcError(f"TSETMC connection failed: {type(exc).__name__}") from exc
+        last_error: Exception | None = None
+        for attempt in range(3):
+            request = urllib.request.Request(url, headers=HEADERS, method="GET")
+            try:
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    raw = response.read().decode("utf-8", errors="replace")
+                break
+            except urllib.error.HTTPError as exc:
+                last_error = exc
+                if exc.code not in (500, 502, 503, 504) or attempt == 2:
+                    raise TsetmcError(f"TSETMC HTTP status {exc.code}") from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last_error = exc
+                if attempt == 2:
+                    raise TsetmcError(
+                        f"TSETMC connection failed: {type(exc).__name__}"
+                    ) from exc
+            except Exception as exc:
+                raise TsetmcError(
+                    f"TSETMC connection failed: {type(exc).__name__}"
+                ) from exc
+            time.sleep(2 * (attempt + 1))
+        else:
+            raise TsetmcError(
+                f"TSETMC connection failed: {type(last_error).__name__ if last_error else 'unknown'}"
+            )
 
         if any(marker in raw for marker in ("مسدود", "دسترسی شما", "General Error Detected")):
             raise TsetmcError("TSETMC access appears blocked from this server")
@@ -79,19 +106,27 @@ class TsetmcProvider:
             if not isinstance(raw, dict):
                 continue
             row = _flatten(raw)
-            code = str(row.get("insCode") or row.get("instrumentCode") or "").strip()
-            symbol = str(row.get("lVal18AFC") or row.get("symbol") or "").strip()
-            name = str(row.get("lVal30") or row.get("name") or symbol).strip()
+            code = str(_first(row, "insCode", "instrumentCode") or "").strip()
+            symbol = str(_first(row, "lva", "lVal18AFC", "symbol") or "").strip()
+            name = str(_first(row, "lvc", "lVal30", "name") or symbol).strip()
             if not code.isdecimal() or not symbol or code in seen:
                 continue
 
-            last = row.get("pDrCotVal", row.get("pl"))
-            close = row.get("pClosing", row.get("pc"))
-            volume = row.get("qTotTran5J", row.get("tvol"))
+            # TSETMC market-watch compact fields:
+            # pdv=last price, pcl=closing price, qtj=traded volume,
+            # ztt=trade count, qtc=traded value.
+            last = _first(row, "pdv", "pDrCotVal", "pl")
+            close = _first(row, "pcl", "pClosing", "pc")
+            volume = _first(row, "qtj", "qTotTran5J", "tvol")
+            trade_count = _first(row, "ztt", "zTotTran")
+            traded_value = _first(row, "qtc", "qTotCap")
+
             try:
                 last_value = float(last)
                 close_value = float(close)
                 volume_value = int(float(volume or 0))
+                trade_count_value = int(float(trade_count or 0))
+                traded_value_value = float(traded_value or 0)
             except (TypeError, ValueError):
                 continue
             if last_value <= 0 or close_value <= 0 or volume_value < 0:
@@ -105,6 +140,8 @@ class TsetmcProvider:
                 "last_price_rial": last_value,
                 "close_price_rial": close_value,
                 "volume": volume_value,
+                "trade_count": trade_count_value,
+                "traded_value_rial": traded_value_value,
                 "flow": row.get("flow"),
                 "source": "TSETMC",
             })
