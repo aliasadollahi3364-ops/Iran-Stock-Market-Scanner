@@ -24,7 +24,7 @@ class TechnicalCheckEndpointTests(unittest.TestCase):
             result = main.technical_check("نماد", "long_term")
         self.assertEqual(result["horizon"], "long_term")
         self.assertEqual(result["timeframe"], "weekly")
-        self.assertEqual(result["technical_max_points"], 65)
+        self.assertEqual(result["technical_max_points"], 75)
         self.assertEqual(result["signals_created"], 0)
         self.assertFalse(result["trading_enabled"])
 
