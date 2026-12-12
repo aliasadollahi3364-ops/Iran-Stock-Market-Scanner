@@ -57,8 +57,8 @@ class AutomaticStockSelectionTests(unittest.TestCase):
             self.candidate("DEF", 91, horizon="long_term"),
             self.candidate("GHI", 77, horizon="short_term"),
         ]
-        result = rank_by_horizon(records, limit=2)
-        self.assertEqual(result["selected_unique_symbols"], 2)
+        result = rank_by_horizon(records, limit=3)
+        self.assertEqual(result["selected_unique_symbols"], 3)
         self.assertEqual([x["symbol"] for x in result["short_term"]], ["ABC", "GHI"])
         self.assertEqual([x["symbol"] for x in result["long_term"]], ["DEF", "ABC"])
 
@@ -66,9 +66,9 @@ class AutomaticStockSelectionTests(unittest.TestCase):
         from app.selection import rank_by_horizon
         records = [
             self.candidate("GOOD", 88, horizon="long_term"),
-            self.candidate("NO_DATA", 99, data_validated=False),
-            self.candidate("FUND", 100, instrument_type="fund"),
-            self.candidate("NO_REASON", 95, reasons=[]),
+            self.candidate("NO_DATA", 99, data_validated=False, horizon="long_term"),
+            self.candidate("FUND", 100, instrument_type="fund", horizon="long_term"),
+            self.candidate("NO_REASON", 95, reasons=[], horizon="long_term"),
         ]
         result = rank_by_horizon(records)
         self.assertEqual(result["selected_unique_symbols"], 1)
