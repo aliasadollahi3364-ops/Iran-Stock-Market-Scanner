@@ -2,9 +2,14 @@ import unittest
 from unittest.mock import patch
 
 from app import main
+from fastapi import HTTPException
 
 
 class CodalFundamentalsEndpointTests(unittest.TestCase):
+    def test_client_supplied_values_cannot_claim_official_provenance(self):
+        with self.assertRaises(HTTPException) as raised:
+            main.fundamentals_analyze({'current': {'source_url': 'https://www.codal.ir/fake'}})
+        self.assertEqual(raised.exception.status_code, 403)
     @patch('app.main.fetch_latest_normalized_statement')
     def test_missing_period_or_unit_never_gets_a_fundamental_score(self, fetch):
         fetch.return_value = {
