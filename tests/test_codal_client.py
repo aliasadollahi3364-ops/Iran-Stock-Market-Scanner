@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from app.codal_client import (
-    CodalError, _extract_fields, _parse_amount, fetch_latest_normalized_statement,
+    CodalError, _extract_fields, _parse_amount, _jalali_to_gregorian, fetch_latest_normalized_statement,
     search_latest_statement,
 )
 
@@ -13,6 +13,8 @@ class CodalClientTests(unittest.TestCase):
         self.assertEqual(_parse_amount('(۱۲۳۴)'), -1234.0)
         self.assertIsNone(_parse_amount('—'))
 
+    def test_converts_jalali_period_end(self):
+        self.assertEqual(_jalali_to_gregorian('۱۴۰۵/۰۶/۳۱'), '2026-09-22')
     def test_extracts_only_recognized_statement_rows(self):
         html = '''<table>
         <tr><td>درآمدهای عملیاتی</td><td>۱۰۰۰</td><td>۸۰۰</td></tr>
