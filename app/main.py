@@ -1,12 +1,12 @@
 from fastapi import FastAPI, HTTPException
 from app.config import get_settings
-from app.storage import initialize
+from app.storage import initialize, get_demo_account
 from app.scanner import run_scan
 from app.notifier import send_telegram
 from app.providers.tsetmc import TsetmcProvider, TsetmcError
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.2.0")
+app = FastAPI(title=settings.app_name, version="0.3.0")
 
 
 @app.on_event("startup")
@@ -16,7 +16,7 @@ def startup() -> None:
         send_telegram(
             "✅ شکارچی بورس ایران اجرا شد.\n"
             "حالت: آزمایشی؛ معامله واقعی غیرفعال است.\n"
-            "اتصال تلگرام بررسی شد؛ داده بازار هنوز باید آزمایش شود."
+            "حساب دمو با سرمایه مجازی ۲۰ میلیون تومان آماده است."
         )
 
 
@@ -29,12 +29,57 @@ def root() -> dict:
         "live_data_enabled": settings.live_data_enabled,
         "tsetmc_enabled": settings.tsetmc_enabled,
         "trading_enabled": False,
+        "paper_account_enabled": True,
+        "paper_initial_balance_toman": 20000000,
     }
 
 
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok"}
+
+
+@app.get("/demo-account")
+def demo_account() -> dict:
+    """Read-only view of the persistent virtual account; no broker is connected."""
+    try:
+        return get_demo_account()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/long-term-plan")
+def long_term_plan() -> dict:
+    return {
+        "status": "framework_only",
+        "investment_horizon": "6_to_18_months",
+        "market_data_required": [
+            "validated_daily_and_weekly_ohlcv",
+            "company_fundamentals",
+            "codal_disclosures",
+            "official_supervisor_messages",
+        ],
+        "entry_method": {
+            "tranches": 2,
+            "first_tranche_percent": 50,
+            "second_tranche_percent": 50,
+            "second_tranche_condition": (
+                "Only after weekly trend confirmation and a valid retest; "
+                "do not add if the investment thesis is invalidated."
+            ),
+        },
+        "risk_controls": {
+            "max_planned_position_percent_of_demo_equity": 20,
+            "diversification": "Do not concentrate the full demo balance in one symbol.",
+            "no_automatic_purchase": True,
+        },
+        "signals_enabled": False,
+        "note": (
+            "This is a planning framework, not a live stock recommendation. "
+            "No long-term picks are issued until daily/weekly prices, fundamentals, "
+            "and official news are validated."
+        ),
+    }
 
 
 @app.get("/data-check")
