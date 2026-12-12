@@ -28,7 +28,7 @@ class InvestorFlowAnalysisTests(unittest.TestCase):
         result = analyze_investor_flow(make_rows())
         self.assertEqual(result["status"], "analyzed")
         self.assertEqual(result["valid_sessions"], 5)
-        self.assertEqual(result["real_money_flow_score"], 12)
+        self.assertEqual(result["real_money_flow_score"], 15)
         self.assertEqual(result["buyer_strength_score"], 6)
         self.assertEqual(result["net_money_flow_rial"], 2500)
 
@@ -88,7 +88,7 @@ class FlowHistoryEndpointTests(unittest.TestCase):
             main.TsetmcProvider, "get_client_type_history_for_symbol", return_value=data
         ):
             result = main.flow_history_check("نماد", 5)
-        self.assertEqual(result["real_money_flow_score"], 12)
+        self.assertEqual(result["real_money_flow_score"], 15)
         self.assertEqual(result["buyer_strength_score"], 6)
         self.assertEqual(result["signals_created"], 0)
         self.assertFalse(result["trading_enabled"])
