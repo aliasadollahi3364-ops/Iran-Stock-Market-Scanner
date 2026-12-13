@@ -42,6 +42,46 @@ class ShortTermTimeframeProviderTests(unittest.TestCase):
         self.assertEqual(result["four_hour"]["bar_definition"], "09:00-13:00 Tehran session-anchored four-hour bar")
         self.assertEqual(result["trades_received"], 560)
 
+    def test_limits_concurrent_session_fetches_to_two(self):
+        import threading
+        import time
+
+        provider = TsetmcProvider()
+        dates = [f"202611{day:02d}" for day in range(1, 21)]
+        daily = [{"date": f"{date[:4]}-{date[4:6]}-{date[6:]}"} for date in dates]
+        trades = []
+        for bucket in range(14):
+            minute = 9 * 60 + bucket * 15
+            trades.extend([
+                {"minutes_since_midnight": minute, "price_rial": 1000 + bucket, "volume": 10},
+                {"minutes_since_midnight": minute + 5, "price_rial": 1001 + bucket, "volume": 10},
+            ])
+
+        lock = threading.Lock()
+        active = 0
+        peak_active = 0
+
+        def fetch_session(code, date):
+            nonlocal active, peak_active
+            with lock:
+                active += 1
+                peak_active = max(peak_active, active)
+            time.sleep(0.01)
+            with lock:
+                active -= 1
+            return trades
+
+        with patch.object(provider, "get_symbols", return_value=[{
+            "symbol": "TEST", "name": "Test Co", "ins_code": "123",
+            "instrument_type": "common_stock",
+        }]), patch.object(provider, "get_daily_history", return_value=daily), \\
+             patch.object(provider, "get_intraday_trades", side_effect=fetch_session):
+            result = provider.get_short_term_timeframes("TEST", sessions=20)
+
+        self.assertLessEqual(peak_active, 2)
+        self.assertEqual(result["trades_received"], 560)
+        self.assertEqual(result["four_hour"]["candles_count"], 20)
+
     def test_fails_closed_when_intraday_candle_history_is_insufficient(self):
         provider = TsetmcProvider()
         dates = [f"202611{day:02d}" for day in range(1, 11)]
