@@ -74,7 +74,7 @@ class ShortTermTimeframeProviderTests(unittest.TestCase):
         with patch.object(provider, "get_symbols", return_value=[{
             "symbol": "TEST", "name": "Test Co", "ins_code": "123",
             "instrument_type": "common_stock",
-        }]), patch.object(provider, "get_daily_history", return_value=daily), \\
+        }]), patch.object(provider, "get_daily_history", return_value=daily), \
              patch.object(provider, "get_intraday_trades", side_effect=fetch_session):
             result = provider.get_short_term_timeframes("TEST", sessions=20)
 
