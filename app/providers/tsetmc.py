@@ -580,6 +580,31 @@ class TsetmcProvider:
         four_hour: list[dict[str, Any]] = []
         trades_total = 0
         sessions_loaded = 0
+        def append_session(date_value: str, trades: list[dict[str, Any]]) -> None:
+            nonlocal trades_total, sessions_loaded
+            trades_total += len(trades)
+            bars_15m = self.build_ohlcv(trades, 15)
+            bars_1h = [
+                bar for bar in self.build_ohlcv(trades, 60)
+                if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= 12 * 60 + 30
+            ]
+            bars_4h = self.build_ohlcv(trades, 240)
+            if date_value == today:
+                bars_15m = [
+                    bar for bar in bars_15m
+                    if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 15 <= current_minute
+                ]
+                bars_1h = [
+                    bar for bar in bars_1h
+                    if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= current_minute
+                ]
+                bars_4h = [bar for bar in bars_4h if 780 <= current_minute]
+            fifteen_minute.extend({**bar, "date": date_value} for bar in bars_15m)
+            one_hour.extend({**bar, "date": date_value} for bar in bars_1h)
+            four_hour.extend({**bar, "date": date_value} for bar in bars_4h)
+            if bars_1h:
+                sessions_loaded += 1
+
         # Fetch one session at a time. TSETMC trade-history responses can be
         # large; serial processing deliberately trades speed for a low RAM peak.
         for date_value in dates:
