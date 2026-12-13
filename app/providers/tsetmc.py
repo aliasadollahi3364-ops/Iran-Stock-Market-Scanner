@@ -55,21 +55,23 @@ def _first(row: dict[str, Any], *keys: str) -> Any:
 class TsetmcProvider:
     """Read-only TSETMC market-watch adapter. It never places orders."""
 
-    def _get_json(self, url: str) -> dict[str, Any]:
+    def _get_json(
+        self, url: str, *, timeout: int = 20, attempts: int = 3
+    ) -> dict[str, Any]:
         last_error: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(attempts):
             request = urllib.request.Request(url, headers=HEADERS, method="GET")
             try:
-                with urllib.request.urlopen(request, timeout=20) as response:
+                with urllib.request.urlopen(request, timeout=timeout) as response:
                     raw = response.read().decode("utf-8", errors="replace")
                 break
             except urllib.error.HTTPError as exc:
                 last_error = exc
-                if exc.code not in (500, 502, 503, 504) or attempt == 2:
+                if exc.code not in (500, 502, 503, 504) or attempt == attempts - 1:
                     raise TsetmcError(f"TSETMC HTTP status {exc.code}") from exc
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_error = exc
-                if attempt == 2:
+                if attempt == attempts - 1:
                     raise TsetmcError(
                         f"TSETMC connection failed: {type(exc).__name__}"
                     ) from exc
@@ -77,7 +79,8 @@ class TsetmcProvider:
                 raise TsetmcError(
                     f"TSETMC connection failed: {type(exc).__name__}"
                 ) from exc
-            time.sleep(2 * (attempt + 1))
+            if attempt < attempts - 1:
+                time.sleep(2 * (attempt + 1))
         else:
             raise TsetmcError(
                 f"TSETMC connection failed: {type(last_error).__name__ if last_error else 'unknown'}"
@@ -392,7 +395,9 @@ class TsetmcProvider:
             "https://cdn.tsetmc.com/api/Trade/GetTradeHistory/"
             f"{ins_code}/{date_yyyymmdd}/false"
         )
-        data = self._get_json(url)
+        # Intraday history is fetched in a bounded worker pool; keep each
+        # request short and do not let one slow session consume a long retry window.
+        data = self._get_json(url, timeout=10, attempts=1)
         rows = data.get("tradeHistory")
         if not isinstance(rows, list):
             raise TsetmcError("TSETMC trade history list is missing")
@@ -565,10 +570,32 @@ class TsetmcProvider:
         four_hour: list[dict[str, Any]] = []
         trades_total = 0
         sessions_loaded = 0
+        # TSETMC calls are independent by session. Fetch them concurrently with
+        # a strict worker limit so 20 sessions do not serialize into a Cloudflare
+        # request timeout or create an unbounded burst against the data provider.
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        session_trades: dict[str, list[dict[str, Any]]] = {}
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            futures = {
+                executor.submit(
+                    self.get_intraday_trades, instrument["ins_code"], date_value
+                ): date_value
+                for date_value in dates
+            }
+            for future in as_completed(futures):
+                date_value = futures[future]
+                try:
+                    session_trades[date_value] = future.result()
+                except TsetmcError as exc:
+                    logger.warning(
+                        "TSETMC intraday session unavailable for %s on %s: %s",
+                        symbol, date_value, exc,
+                    )
+
         for date_value in dates:
-            try:
-                trades = self.get_intraday_trades(instrument["ins_code"], date_value)
-            except TsetmcError:
+            trades = session_trades.get(date_value)
+            if not trades:
                 continue
             trades_total += len(trades)
             bars_15m = self.build_ohlcv(trades, 15)
