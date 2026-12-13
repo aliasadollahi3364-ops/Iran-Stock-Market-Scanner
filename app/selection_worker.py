@@ -22,7 +22,7 @@ from app.timeframes import build_weekly_candles
 
 
 def _short_term_score(provider: TsetmcProvider, symbol: str) -> dict[str, Any]:
-    data = provider.get_short_term_timeframes(symbol, sessions=10)
+    data = provider.get_short_term_timeframes(symbol, sessions=20)
     four_hour = analyze_multi_timeframe_order_blocks(data["four_hour"]["candles"])
     one_hour = analyze_multi_timeframe_order_blocks(data["one_hour"]["candles"])
     four_bull = four_hour.get("bullish")
