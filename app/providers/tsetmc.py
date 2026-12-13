@@ -424,6 +424,9 @@ class TsetmcProvider:
                 })
             except (KeyError, TypeError, ValueError):
                 continue
+        # Release the decoded API payload before sorting/returning the normalized trades.
+        del rows
+        del data
         trades.sort(key=lambda item: item["minutes_since_midnight"])
         if not trades:
             raise TsetmcError(
@@ -436,7 +439,9 @@ class TsetmcProvider:
         """Aggregate real timestamped trades into fixed intraday OHLCV candles."""
         if interval_minutes not in (5, 15, 30, 60, 240):
             raise TsetmcError("Unsupported candle interval")
-        buckets: dict[int, list[dict[str, Any]]] = {}
+        # Keep only compact OHLCV accumulators per interval; do not retain
+        # a second list of every trade or a separate list of prices.
+        buckets: dict[int, dict[str, Any]] = {}
         for trade in trades:
             minute = int(trade["minutes_since_midnight"])
             if interval_minutes == 240:
@@ -446,22 +451,27 @@ class TsetmcProvider:
                 bucket = 540
             else:
                 bucket = (minute // interval_minutes) * interval_minutes
-            buckets.setdefault(bucket, []).append(trade)
-
-        candles: list[dict[str, Any]] = []
-        for bucket in sorted(buckets):
-            items = buckets[bucket]
-            prices = [float(item["price_rial"]) for item in items]
-            candles.append({
-                "time": f"{bucket // 60:02d}:{bucket % 60:02d}",
-                "open": prices[0],
-                "high": max(prices),
-                "low": min(prices),
-                "close": prices[-1],
-                "volume": sum(int(item["volume"]) for item in items),
-                "trade_count": len(items),
-                "source": "TSETMC individual trades",
-            })
+            price = float(trade["price_rial"])
+            volume = int(trade["volume"])
+            candle = buckets.get(bucket)
+            if candle is None:
+                buckets[bucket] = {
+                    "time": f"{bucket // 60:02d}:{bucket % 60:02d}",
+                    "open": price,
+                    "high": price,
+                    "low": price,
+                    "close": price,
+                    "volume": volume,
+                    "trade_count": 1,
+                    "source": "TSETMC individual trades",
+                }
+            else:
+                candle["high"] = max(candle["high"], price)
+                candle["low"] = min(candle["low"], price)
+                candle["close"] = price
+                candle["volume"] += volume
+                candle["trade_count"] += 1
+        candles = [buckets[key] for key in sorted(buckets)]
         return candles
 
     def get_intraday_history(
@@ -570,67 +580,19 @@ class TsetmcProvider:
         four_hour: list[dict[str, Any]] = []
         trades_total = 0
         sessions_loaded = 0
-        # Keep at most two raw trade-history responses in memory. Process each
-        # completed session immediately instead of retaining all 20 sessions.
-        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-
-        def append_session(date_value: str, trades: list[dict[str, Any]]) -> None:
-            nonlocal trades_total, sessions_loaded
-            trades_total += len(trades)
-            bars_15m = self.build_ohlcv(trades, 15)
-            bars_1h = [
-                bar for bar in self.build_ohlcv(trades, 60)
-                if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= 12 * 60 + 30
-            ]
-            bars_4h = self.build_ohlcv(trades, 240)
-            if date_value == today:
-                bars_15m = [
-                    bar for bar in bars_15m
-                    if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 15 <= current_minute
-                ]
-                bars_1h = [
-                    bar for bar in bars_1h
-                    if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= current_minute
-                ]
-                bars_4h = [bar for bar in bars_4h if 780 <= current_minute]
-            fifteen_minute.extend({**bar, "date": date_value} for bar in bars_15m)
-            one_hour.extend({**bar, "date": date_value} for bar in bars_1h)
-            four_hour.extend({**bar, "date": date_value} for bar in bars_4h)
-            if bars_1h:
-                sessions_loaded += 1
-
-        date_iter = iter(dates)
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures: dict[Any, str] = {}
-
-            def submit_next() -> bool:
-                try:
-                    date_value = next(date_iter)
-                except StopIteration:
-                    return False
-                future = executor.submit(
-                    self.get_intraday_trades, instrument["ins_code"], date_value
+        # Fetch one session at a time. TSETMC trade-history responses can be
+        # large; serial processing deliberately trades speed for a low RAM peak.
+        for date_value in dates:
+            try:
+                trades = self.get_intraday_trades(instrument["ins_code"], date_value)
+            except TsetmcError as exc:
+                logger.warning(
+                    "TSETMC intraday session unavailable for %s on %s: %s",
+                    symbol, date_value, exc,
                 )
-                futures[future] = date_value
-                return True
-
-            submit_next()
-            submit_next()
-            while futures:
-                completed, _ = wait(tuple(futures), return_when=FIRST_COMPLETED)
-                for future in completed:
-                    date_value = futures.pop(future)
-                    try:
-                        trades = future.result()
-                    except TsetmcError as exc:
-                        logger.warning(
-                            "TSETMC intraday session unavailable for %s on %s: %s",
-                            symbol, date_value, exc,
-                        )
-                    else:
-                        append_session(date_value, trades)
-                        del trades
-                    submit_next()
+                continue
+            append_session(date_value, trades)
+            del trades
         fifteen_minute.sort(key=lambda item: (item["date"], item["time"]))
         one_hour.sort(key=lambda item: (item["date"], item["time"]))
         four_hour.sort(key=lambda item: (item["date"], item["time"]))
