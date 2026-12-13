@@ -78,16 +78,80 @@ def _format_demo_panel() -> str:
 
 def _format_watchlist() -> str:
     from app.storage import get_watchlist
-    items = get_watchlist()
-    if not items:
-        return "📌 هنوز نمادی در فهرست سهام انتخاب‌شده ثبت نشده است."
-    lines = [f"📌 سهام انتخاب‌شده ({len(items)} نماد):"]
-    for item in items[:30]:
-        lines.append(
-            f"• {item['symbol']} | {item['name']} | امتیاز: {item['score']}/100 | وضعیت: {item['status']}"
-        )
-    return "\n".join(lines)
+    from app.selection_queue import get_selection_cycle
+    from app.selection import rank_by_horizon
 
+    manual_items = get_watchlist()
+    state = get_selection_cycle()
+    candidates = []
+    for item in state.get("items", []):
+        result = item.get("result")
+        if not isinstance(result, dict) or result.get("data_validated") is not True:
+            continue
+        for score in result.get("horizon_scores", []):
+            if not isinstance(score, dict) or score.get("status") != "complete_score":
+                continue
+            candidates.append({
+                "symbol": result.get("symbol"),
+                "name": result.get("name"),
+                "instrument_type": "common_stock",
+                "data_validated": True,
+                "horizon": score.get("horizon"),
+                "score": score.get("score"),
+                "reasons": score.get("reasons"),
+            })
+
+    rankings = rank_by_horizon(candidates, limit=50)
+    selected_by_symbol = {}
+    for horizon in ("short_term", "long_term"):
+        for item in rankings.get(horizon, []):
+            row = selected_by_symbol.setdefault(item["symbol"], {
+                "name": item.get("name") or item["symbol"],
+                "scores": {},
+            })
+            row["scores"][horizon] = item["score"]
+
+    lines = ["📌 فهرست سهام شکارچی بورس"]
+    if selected_by_symbol:
+        ordered = sorted(
+            selected_by_symbol.items(),
+            key=lambda pair: (-max(pair[1]["scores"].values()), pair[0]),
+        )
+        lines.append(f"🏆 انتخاب خودکار معتبر: {len(ordered)} نماد")
+        for symbol, row in ordered[:50]:
+            short_score = row["scores"].get("short_term")
+            long_score = row["scores"].get("long_term")
+            parts = []
+            if short_score is not None:
+                parts.append(f"کوتاه‌مدت {short_score:g}")
+            if long_score is not None:
+                parts.append(f"بلندمدت {long_score:g}")
+            lines.append(f"• {symbol} | {row['name']} | {'؛ '.join(parts)}")
+    else:
+        status = state.get("status", "not_initialized")
+        completed = state.get("completed_candidates", 0)
+        total = state.get("total_candidates", 0)
+        if status in ("queued", "running"):
+            lines.append(
+                f"⏳ انتخاب خودکار در حال بررسی است: {completed} از {total} نماد تکمیل شده؛ "
+                "هنوز امتیاز نهایی معتبر ثبت نشده است."
+            )
+        else:
+            lines.append(
+                "هنوز رتبه‌بندی خودکارِ معتبر ثبت نشده است؛ "
+                "فهرست اولیه نقدشوندگی به‌عنوان سهام برتر نمایش داده نمی‌شود."
+            )
+
+    if manual_items:
+        lines.append(f"\n📋 فهرست دستی: {len(manual_items)} نماد")
+        for item in manual_items[:50]:
+            lines.append(
+                f"• {item['symbol']} | {item['name']} | امتیاز: {item['score']}/100 | وضعیت: {item['status']}"
+            )
+    elif not selected_by_symbol:
+        lines.append("\nفهرست دستی هم فعلاً خالی است.")
+
+    return "\n".join(lines)[:3900]
 
 def _format_open_signals() -> str:
     from app.storage import get_open_signals
