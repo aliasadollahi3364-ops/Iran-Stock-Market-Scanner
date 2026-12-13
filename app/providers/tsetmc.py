@@ -570,33 +570,12 @@ class TsetmcProvider:
         four_hour: list[dict[str, Any]] = []
         trades_total = 0
         sessions_loaded = 0
-        # TSETMC calls are independent by session. Fetch them concurrently with
-        # a strict worker limit so 20 sessions do not serialize into a Cloudflare
-        # request timeout or create an unbounded burst against the data provider.
-        from concurrent.futures import ThreadPoolExecutor, as_completed
+        # Keep at most two raw trade-history responses in memory. Process each
+        # completed session immediately instead of retaining all 20 sessions.
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-        session_trades: dict[str, list[dict[str, Any]]] = {}
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            futures = {
-                executor.submit(
-                    self.get_intraday_trades, instrument["ins_code"], date_value
-                ): date_value
-                for date_value in dates
-            }
-            for future in as_completed(futures):
-                date_value = futures[future]
-                try:
-                    session_trades[date_value] = future.result()
-                except TsetmcError as exc:
-                    logger.warning(
-                        "TSETMC intraday session unavailable for %s on %s: %s",
-                        symbol, date_value, exc,
-                    )
-
-        for date_value in dates:
-            trades = session_trades.get(date_value)
-            if not trades:
-                continue
+        def append_session(date_value: str, trades: list[dict[str, Any]]) -> None:
+            nonlocal trades_total, sessions_loaded
             trades_total += len(trades)
             bars_15m = self.build_ohlcv(trades, 15)
             bars_1h = [
@@ -619,6 +598,39 @@ class TsetmcProvider:
             four_hour.extend({**bar, "date": date_value} for bar in bars_4h)
             if bars_1h:
                 sessions_loaded += 1
+
+        date_iter = iter(dates)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures: dict[Any, str] = {}
+
+            def submit_next() -> bool:
+                try:
+                    date_value = next(date_iter)
+                except StopIteration:
+                    return False
+                future = executor.submit(
+                    self.get_intraday_trades, instrument["ins_code"], date_value
+                )
+                futures[future] = date_value
+                return True
+
+            submit_next()
+            submit_next()
+            while futures:
+                completed, _ = wait(tuple(futures), return_when=FIRST_COMPLETED)
+                for future in completed:
+                    date_value = futures.pop(future)
+                    try:
+                        trades = future.result()
+                    except TsetmcError as exc:
+                        logger.warning(
+                            "TSETMC intraday session unavailable for %s on %s: %s",
+                            symbol, date_value, exc,
+                        )
+                    else:
+                        append_session(date_value, trades)
+                        del trades
+                    submit_next()
         fifteen_minute.sort(key=lambda item: (item["date"], item["time"]))
         one_hour.sort(key=lambda item: (item["date"], item["time"]))
         four_hour.sort(key=lambda item: (item["date"], item["time"]))
