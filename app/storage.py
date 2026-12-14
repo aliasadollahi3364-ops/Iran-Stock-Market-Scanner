@@ -159,6 +159,20 @@ def initialize() -> None:
             ON diagnostic_jobs(job_type, status, created_at)
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS intraday_session_candles (
+                ins_code TEXT NOT NULL,
+                session_date TEXT NOT NULL,
+                candles_15m_json TEXT NOT NULL,
+                candles_1h_json TEXT NOT NULL,
+                candles_4h_json TEXT NOT NULL,
+                trades_received INTEGER NOT NULL DEFAULT 0,
+                saved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (ins_code, session_date)
+            )
+            """
+        )
 
 
 def execute_paper_trade(
@@ -562,3 +576,55 @@ def get_active_diagnostic_job(symbol: str, sessions: int) -> dict | None:
             (symbol, sessions),
         ).fetchone()
     return dict(row) if row is not None else None
+
+
+def get_intraday_session_cache(ins_code: str, session_date: str) -> dict | None:
+    """Load completed real-trade OHLCV bars for one instrument session."""
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT candles_15m_json, candles_1h_json, candles_4h_json, trades_received
+            FROM intraday_session_candles WHERE ins_code=? AND session_date=?
+            """,
+            (ins_code, session_date),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "candles_15m": json.loads(row["candles_15m_json"]),
+        "candles_1h": json.loads(row["candles_1h_json"]),
+        "candles_4h": json.loads(row["candles_4h_json"]),
+        "trades_received": int(row["trades_received"]),
+    }
+
+
+def save_intraday_session_cache(
+    ins_code: str,
+    session_date: str,
+    candles_15m: list[dict],
+    candles_1h: list[dict],
+    candles_4h: list[dict],
+    trades_received: int,
+) -> None:
+    """Persist only completed OHLCV bars derived from actual TSETMC trades."""
+    payloads = (
+        json.dumps(candles_15m, ensure_ascii=False, allow_nan=False),
+        json.dumps(candles_1h, ensure_ascii=False, allow_nan=False),
+        json.dumps(candles_4h, ensure_ascii=False, allow_nan=False),
+    )
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO intraday_session_candles
+                (ins_code, session_date, candles_15m_json, candles_1h_json,
+                 candles_4h_json, trades_received, saved_at)
+            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(ins_code, session_date) DO UPDATE SET
+                candles_15m_json=excluded.candles_15m_json,
+                candles_1h_json=excluded.candles_1h_json,
+                candles_4h_json=excluded.candles_4h_json,
+                trades_received=excluded.trades_received,
+                saved_at=CURRENT_TIMESTAMP
+            """,
+            (ins_code, session_date, *payloads, max(0, int(trades_received))),
+        )
