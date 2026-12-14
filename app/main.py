@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from app.config import get_settings
@@ -27,6 +28,7 @@ settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
 selection_scheduler_task: asyncio.Task | None = None
 official_news_scheduler_task: asyncio.Task | None = None
+short_term_jobs: dict[str, dict] = {}
 
 
 class WatchlistRequest(BaseModel):
@@ -448,72 +450,145 @@ def daily_range_check(symbol: str, lookback: int = 20) -> dict:
         raise HTTPException(status_code=status_code, detail=message) from exc
 
 
+def _compute_short_term_entry_check(symbol: str, intraday_sessions: int) -> dict:
+    """Run the read-only TSETMC analysis outside the HTTP request lifecycle."""
+    data = TsetmcProvider().get_short_term_timeframes(symbol, intraday_sessions)
+    four_hour = analyze_multi_timeframe_order_blocks(data["four_hour"]["candles"])
+    one_hour = analyze_multi_timeframe_order_blocks(data["one_hour"]["candles"])
+    fifteen_minute = data["fifteen_minute"]
+    four_bull = four_hour.get("bullish")
+    one_bull = one_hour.get("bullish")
+    four_valid = isinstance(four_bull, dict) and four_bull.get("status") == "valid_bullish_order_block"
+    one_valid = isinstance(one_bull, dict) and one_bull.get("status") == "valid_bullish_order_block"
+    confluence = False
+    overlap = None
+    confluence_status = "missing_valid_bullish_order_block"
+    if four_valid and one_valid:
+        overlap_low = max(float(four_bull["zone_low"]), float(one_bull["zone_low"]))
+        overlap_high = min(float(four_bull["zone_high"]), float(one_bull["zone_high"]))
+        gap = max(0.0, overlap_low - overlap_high)
+        allowance = 0.5 * float(four_hour["atr14"])
+        confluence = overlap_low <= overlap_high or gap <= allowance
+        confluence_status = "4h_1h_bullish_OB_confluence" if confluence else "4h_1h_OB_zones_not_aligned"
+        overlap = {
+            "zone_low": round(overlap_low, 4),
+            "zone_high": round(overlap_high, 4),
+            "zones_overlap": overlap_low <= overlap_high,
+            "gap": round(gap, 4),
+            "maximum_allowed_gap": round(allowance, 4),
+        }
+    entry = None
+    if confluence:
+        entry = analyze_15m_order_block_entry(
+            fifteen_minute["candles"], one_bull["zone_low"], one_bull["zone_high"]
+        )
+    return {
+        "status": "entry_ready" if entry and entry.get("signal_ready") else "waiting_for_15m_or_OB_confluence",
+        "symbol": data["symbol"],
+        "name": data["name"],
+        "timeframes": ["4h", "1h", "15m"],
+        "source": data["source"],
+        "sessions_loaded": data["sessions_loaded"],
+        "candles": {
+            "4h": data["four_hour"]["candles_count"],
+            "1h": data["one_hour"]["candles_count"],
+            "15m": data["fifteen_minute"]["candles_count"],
+        },
+        "order_blocks": {
+            "4h": four_hour,
+            "1h": one_hour,
+            "bearish_blocks_are_resistance_context": True,
+        },
+        "confluence": {"status": confluence_status, "aligned": confluence, "details": overlap},
+        "entry_confirmation_15m": entry,
+        "entry_ready": bool(entry and entry.get("signal_ready")),
+        "signals_created": 0,
+        "trading_enabled": False,
+        "note": "Research-only diagnostic. No signal is sent and no order is placed. The 4h candle is anchored 09:00-13:00 Tehran time; only actual TSETMC trades are used.",
+    }
+
+
+async def _run_short_term_entry_job(job_id: str, symbol: str, intraday_sessions: int) -> None:
+    short_term_jobs[job_id]["status"] = "running"
+    try:
+        result = await asyncio.to_thread(
+            _compute_short_term_entry_check, symbol, intraday_sessions
+        )
+        short_term_jobs[job_id].update(status="completed", result=result)
+    except TsetmcError as exc:
+        short_term_jobs[job_id].update(
+            status="failed", error=str(exc), error_type="TsetmcError"
+        )
+    except Exception as exc:
+        logger.exception("Unexpected short-term diagnostic failure for %s", symbol)
+        short_term_jobs[job_id].update(
+            status="failed",
+            error="Unexpected internal error while building short-term diagnostic",
+            error_type=type(exc).__name__,
+        )
+
+
 @app.get("/short-term-entry-check")
-def short_term_entry_check(symbol: str, intraday_sessions: int = 20) -> dict:
-    """Read-only 4h/1h order-block confluence with real 15m entry confirmation."""
+async def short_term_entry_check(symbol: str, intraday_sessions: int = 20) -> dict:
+    """Queue a read-only diagnostic and return immediately to avoid proxy timeouts."""
     if not settings.tsetmc_enabled:
         raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
     if not 10 <= intraday_sessions <= 20:
         raise HTTPException(status_code=400, detail="intraday_sessions must be between 10 and 20")
-    try:
-        data = TsetmcProvider().get_short_term_timeframes(symbol, intraday_sessions)
-        four_hour = analyze_multi_timeframe_order_blocks(data["four_hour"]["candles"])
-        one_hour = analyze_multi_timeframe_order_blocks(data["one_hour"]["candles"])
-        fifteen_minute = data["fifteen_minute"]
-        four_bull = four_hour.get("bullish")
-        one_bull = one_hour.get("bullish")
-        four_valid = isinstance(four_bull, dict) and four_bull.get("status") == "valid_bullish_order_block"
-        one_valid = isinstance(one_bull, dict) and one_bull.get("status") == "valid_bullish_order_block"
-        confluence = False
-        overlap = None
-        confluence_status = "missing_valid_bullish_order_block"
-        if four_valid and one_valid:
-            overlap_low = max(float(four_bull["zone_low"]), float(one_bull["zone_low"]))
-            overlap_high = min(float(four_bull["zone_high"]), float(one_bull["zone_high"]))
-            gap = max(0.0, overlap_low - overlap_high)
-            allowance = 0.5 * float(four_hour["atr14"])
-            confluence = overlap_low <= overlap_high or gap <= allowance
-            confluence_status = "4h_1h_bullish_OB_confluence" if confluence else "4h_1h_OB_zones_not_aligned"
-            overlap = {
-                "zone_low": round(overlap_low, 4),
-                "zone_high": round(overlap_high, 4),
-                "zones_overlap": overlap_low <= overlap_high,
-                "gap": round(gap, 4),
-                "maximum_allowed_gap": round(allowance, 4),
+
+    for existing_id, job in short_term_jobs.items():
+        if (
+            job.get("symbol") == symbol
+            and job.get("intraday_sessions") == intraday_sessions
+            and job.get("status") in ("queued", "running")
+        ):
+            return {
+                "status": job["status"],
+                "job_id": existing_id,
+                "status_url": f"/short-term-entry-check/jobs/{existing_id}",
+                "poll_after_seconds": 3,
+                "note": "An identical diagnostic is already in progress; reuse this job instead of starting another.",
             }
-        entry = None
-        if confluence:
-            entry = analyze_15m_order_block_entry(
-                fifteen_minute["candles"], one_bull["zone_low"], one_bull["zone_high"]
-            )
-        return {
-            "status": "entry_ready" if entry and entry.get("signal_ready") else "waiting_for_15m_or_OB_confluence",
-            "symbol": data["symbol"],
-            "name": data["name"],
-            "timeframes": ["4h", "1h", "15m"],
-            "source": data["source"],
-            "sessions_loaded": data["sessions_loaded"],
-            "candles": {
-                "4h": data["four_hour"]["candles_count"],
-                "1h": data["one_hour"]["candles_count"],
-                "15m": data["fifteen_minute"]["candles_count"],
-            },
-            "order_blocks": {
-                "4h": four_hour,
-                "1h": one_hour,
-                "bearish_blocks_are_resistance_context": True,
-            },
-            "confluence": {"status": confluence_status, "aligned": confluence, "details": overlap},
-            "entry_confirmation_15m": entry,
-            "entry_ready": bool(entry and entry.get("signal_ready")),
-            "signals_created": 0,
-            "trading_enabled": False,
-            "note": "Research-only diagnostic. No signal is sent and no order is placed. The 4h candle is anchored 09:00-13:00 Tehran time; only actual TSETMC trades are used.",
-        }
-    except TsetmcError as exc:
-        message = str(exc)
-        status_code = 400 if ("Invalid" in message or "sessions" in message or "Unsupported" in message) else 502
-        raise HTTPException(status_code=status_code, detail=message) from exc
+
+    # Keep only a small number of completed job summaries in process memory.
+    while len(short_term_jobs) >= 5:
+        removable_id = next(
+            (
+                key for key, value in short_term_jobs.items()
+                if value.get("status") in ("completed", "failed")
+            ),
+            None,
+        )
+        if removable_id is None:
+            raise HTTPException(status_code=429, detail="A short-term diagnostic is already running")
+        del short_term_jobs[removable_id]
+
+    job_id = uuid.uuid4().hex[:12]
+    short_term_jobs[job_id] = {
+        "job_id": job_id,
+        "status": "queued",
+        "symbol": symbol,
+        "intraday_sessions": intraday_sessions,
+    }
+    asyncio.create_task(_run_short_term_entry_job(job_id, symbol, intraday_sessions))
+    return {
+        "status": "queued",
+        "job_id": job_id,
+        "status_url": f"/short-term-entry-check/jobs/{job_id}",
+        "poll_after_seconds": 3,
+        "signals_created": 0,
+        "trading_enabled": False,
+        "note": "The read-only TSETMC diagnostic is running in the background. Open status_url to retrieve the result.",
+    }
+
+
+@app.get("/short-term-entry-check/jobs/{job_id}")
+def short_term_entry_job_status(job_id: str) -> dict:
+    """Return the state or completed result of a queued short-term diagnostic."""
+    job = short_term_jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Diagnostic job was not found; it may have expired after a restart.")
+    return job
 
 @app.get("/short-term-score-check")
 def short_term_score_check(symbol: str, intraday_sessions: int = 20) -> dict:
