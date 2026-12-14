@@ -7,6 +7,8 @@ from app.config import get_settings
 from app.storage import (
     initialize, get_demo_account, execute_paper_trade, PaperTradeError,
     get_watchlist, get_open_signals, add_watchlist_symbol,
+    create_diagnostic_job, recover_diagnostic_jobs, claim_next_diagnostic_job,
+    finish_diagnostic_job, get_diagnostic_job, get_active_diagnostic_job,
 )
 from app.scanner import run_scan
 from app.notifier import send_telegram, start_telegram_command_listener
@@ -31,8 +33,7 @@ settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
 selection_scheduler_task: asyncio.Task | None = None
 official_news_scheduler_task: asyncio.Task | None = None
-short_term_jobs: dict[str, dict] = {}
-short_term_job_tasks: dict[str, asyncio.Task] = {}
+diagnostic_worker_task: asyncio.Task | None = None
 
 
 class WatchlistRequest(BaseModel):
@@ -53,9 +54,11 @@ class PaperTradeRequest(BaseModel):
 
 @app.on_event("startup")
 def startup() -> None:
-    global selection_scheduler_task, official_news_scheduler_task
+    global selection_scheduler_task, official_news_scheduler_task, diagnostic_worker_task
     initialize()
     initialize_selection_queue()
+    recover_diagnostic_jobs()
+    diagnostic_worker_task = asyncio.create_task(diagnostic_job_worker_loop())
     selection_scheduler_task = asyncio.create_task(selection_scheduler_loop())
     official_news_scheduler_task = asyncio.create_task(official_news_scheduler_loop())
     if settings.telegram_enabled:
@@ -69,7 +72,14 @@ def startup() -> None:
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    global selection_scheduler_task, official_news_scheduler_task
+    global selection_scheduler_task, official_news_scheduler_task, diagnostic_worker_task
+    if diagnostic_worker_task is not None:
+        diagnostic_worker_task.cancel()
+        try:
+            await diagnostic_worker_task
+        except asyncio.CancelledError:
+            pass
+        diagnostic_worker_task = None
     if official_news_scheduler_task is not None:
         official_news_scheduler_task.cancel()
         try:
@@ -512,88 +522,78 @@ def _compute_short_term_entry_check(symbol: str, intraday_sessions: int) -> dict
     }
 
 
-async def _run_short_term_entry_job(job_id: str, symbol: str, intraday_sessions: int) -> None:
-    short_term_jobs[job_id]["status"] = "running"
+async def _run_short_term_entry_job(job: dict) -> None:
+    job_id = job["job_id"]
+    symbol = job["symbol"]
+    intraday_sessions = int(job["intraday_sessions"])
     try:
         result = await asyncio.to_thread(
             _compute_short_term_entry_check, symbol, intraday_sessions
         )
-        short_term_jobs[job_id].update(status="completed", result=result)
+        finish_diagnostic_job(job_id, status="completed", result=result)
     except TsetmcError as exc:
-        short_term_jobs[job_id].update(
-            status="failed", error=str(exc), error_type="TsetmcError"
+        finish_diagnostic_job(
+            job_id, status="failed", error=str(exc), error_type="TsetmcError"
         )
     except Exception as exc:
         logger.exception("Unexpected short-term diagnostic failure for %s", symbol)
-        short_term_jobs[job_id].update(
+        finish_diagnostic_job(
+            job_id,
             status="failed",
             error="Unexpected internal error while building short-term diagnostic",
             error_type=type(exc).__name__,
         )
 
 
+async def diagnostic_job_worker_loop() -> None:
+    """Process persisted diagnostics sequentially to bound memory and upstream load."""
+    while True:
+        job = claim_next_diagnostic_job()
+        if job is None:
+            await asyncio.sleep(1)
+            continue
+        await _run_short_term_entry_job(job)
+
+
 @app.get("/short-term-entry-check")
 async def short_term_entry_check(symbol: str, intraday_sessions: int = 20) -> dict:
-    """Queue a read-only diagnostic and return immediately to avoid proxy timeouts."""
+    """Persist a read-only diagnostic and let the single background worker process it."""
     if not settings.tsetmc_enabled:
         raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
     if not 10 <= intraday_sessions <= 20:
         raise HTTPException(status_code=400, detail="intraday_sessions must be between 10 and 20")
 
-    for existing_id, job in short_term_jobs.items():
-        if (
-            job.get("symbol") == symbol
-            and job.get("intraday_sessions") == intraday_sessions
-            and job.get("status") in ("queued", "running")
-        ):
-            return {
-                "status": job["status"],
-                "job_id": existing_id,
-                "status_url": f"/short-term-entry-check/jobs/{existing_id}",
-                "poll_after_seconds": 3,
-                "note": "An identical diagnostic is already in progress; reuse this job instead of starting another.",
-            }
-
-    # Keep only a small number of completed job summaries in process memory.
-    while len(short_term_jobs) >= 5:
-        removable_id = next(
-            (
-                key for key, value in short_term_jobs.items()
-                if value.get("status") in ("completed", "failed")
-            ),
-            None,
-        )
-        if removable_id is None:
-            raise HTTPException(status_code=429, detail="A short-term diagnostic is already running")
-        del short_term_jobs[removable_id]
+    existing = get_active_diagnostic_job(symbol, intraday_sessions)
+    if existing is not None:
+        return {
+            "status": existing["status"],
+            "job_id": existing["job_id"],
+            "status_url": f"/short-term-entry-check/jobs/{existing['job_id']}",
+            "poll_after_seconds": 3,
+            "note": "An identical diagnostic is already queued or running; reuse this job.",
+        }
 
     job_id = uuid.uuid4().hex[:12]
-    short_term_jobs[job_id] = {
-        "job_id": job_id,
-        "status": "queued",
-        "symbol": symbol,
-        "intraday_sessions": intraday_sessions,
-    }
-    task = asyncio.create_task(_run_short_term_entry_job(job_id, symbol, intraday_sessions))
-    short_term_job_tasks[job_id] = task
-    task.add_done_callback(lambda completed, key=job_id: short_term_job_tasks.pop(key, None))
+    created = create_diagnostic_job(job_id, symbol, intraday_sessions)
+    if not created["created"]:
+        job_id = created["job_id"]
     return {
-        "status": "queued",
+        "status": created["status"],
         "job_id": job_id,
         "status_url": f"/short-term-entry-check/jobs/{job_id}",
         "poll_after_seconds": 3,
         "signals_created": 0,
         "trading_enabled": False,
-        "note": "The read-only TSETMC diagnostic is running in the background. Open status_url to retrieve the result.",
+        "note": "The read-only TSETMC diagnostic is stored in SQLite and processed by one background worker.",
     }
 
 
 @app.get("/short-term-entry-check/jobs/{job_id}")
 def short_term_entry_job_status(job_id: str) -> dict:
-    """Return the state or completed result of a queued short-term diagnostic."""
-    job = short_term_jobs.get(job_id)
+    """Return durable diagnostic state, including results retained across restarts."""
+    job = get_diagnostic_job(job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Diagnostic job was not found; it may have expired after a restart.")
+        raise HTTPException(status_code=404, detail="Diagnostic job was not found.")
     return job
 
 @app.get("/short-term-score-check")
