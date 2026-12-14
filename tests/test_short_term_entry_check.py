@@ -58,7 +58,7 @@ class ShortTermEntryCheckTests(unittest.TestCase):
              patch.object(main.TsetmcProvider, "get_short_term_timeframes", return_value=self.market), \
              patch.object(main, "analyze_multi_timeframe_order_blocks", side_effect=[self.four, unaligned]), \
              patch.object(main, "analyze_15m_order_block_entry") as entry:
-            result = main.short_term_entry_check("TEST", 20)
+            result = main._compute_short_term_entry_check("TEST", 20)
         self.assertFalse(result["entry_ready"])
         self.assertEqual(result["confluence"]["status"], "4h_1h_OB_zones_not_aligned")
         entry.assert_not_called()
