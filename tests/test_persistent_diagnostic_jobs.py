@@ -12,6 +12,8 @@ from app.storage import (
     get_diagnostic_job,
     initialize,
     recover_diagnostic_jobs,
+    get_intraday_session_cache,
+    save_intraday_session_cache,
 )
 
 
@@ -50,6 +52,18 @@ class PersistentDiagnosticJobTests(unittest.TestCase):
         self.assertEqual(recover_diagnostic_jobs(), 1)
         active = get_active_diagnostic_job("وبملت", 20)
         self.assertEqual(active, {"job_id": "job-2", "status": "queued"})
+
+
+    def test_completed_session_candles_are_cached_and_reloaded(self):
+        bars_15m = [{"time": "09:00", "open": 10, "high": 12, "low": 9, "close": 11, "volume": 50}]
+        bars_1h = [{"time": "09:00", "open": 10, "high": 12, "low": 9, "close": 11, "volume": 50}]
+        bars_4h = [{"time": "09:00", "open": 10, "high": 12, "low": 9, "close": 11, "volume": 50}]
+        save_intraday_session_cache("12345", "20261210", bars_15m, bars_1h, bars_4h, 8)
+        cached = get_intraday_session_cache("12345", "20261210")
+        self.assertEqual(cached["candles_15m"], bars_15m)
+        self.assertEqual(cached["candles_1h"], bars_1h)
+        self.assertEqual(cached["candles_4h"], bars_4h)
+        self.assertEqual(cached["trades_received"], 8)
 
     def test_identical_active_job_is_not_duplicated(self):
         first = create_diagnostic_job("job-3", "وبملت", 10)
