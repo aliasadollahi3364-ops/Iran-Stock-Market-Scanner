@@ -27,7 +27,9 @@ class ShortTermTimeframeProviderTests(unittest.TestCase):
                 })
             trades_by_date[date] = trades
 
-        with patch.object(provider, "get_symbols", return_value=[{
+        with patch("app.storage.get_intraday_session_cache", return_value=None), \
+             patch("app.storage.save_intraday_session_cache"), \
+             patch.object(provider, "get_symbols", return_value=[{
             "symbol": "TEST", "name": "Test Co", "ins_code": "123",
             "instrument_type": "common_stock",
         }]), patch.object(provider, "get_daily_history", return_value=daily), \
@@ -71,7 +73,9 @@ class ShortTermTimeframeProviderTests(unittest.TestCase):
                 active -= 1
             return trades
 
-        with patch.object(provider, "get_symbols", return_value=[{
+        with patch("app.storage.get_intraday_session_cache", return_value=None), \
+             patch("app.storage.save_intraday_session_cache"), \
+             patch.object(provider, "get_symbols", return_value=[{
             "symbol": "TEST", "name": "Test Co", "ins_code": "123",
             "instrument_type": "common_stock",
         }]), patch.object(provider, "get_daily_history", return_value=daily), \
@@ -90,7 +94,9 @@ class ShortTermTimeframeProviderTests(unittest.TestCase):
             {"minutes_since_midnight": 540, "price_rial": 100, "volume": 10},
             {"minutes_since_midnight": 545, "price_rial": 101, "volume": 10},
         ]
-        with patch.object(provider, "get_symbols", return_value=[{
+        with patch("app.storage.get_intraday_session_cache", return_value=None), \
+             patch("app.storage.save_intraday_session_cache"), \
+             patch.object(provider, "get_symbols", return_value=[{
             "symbol": "TEST", "name": "Test Co", "ins_code": "123",
             "instrument_type": "common_stock",
         }]), patch.object(provider, "get_daily_history", return_value=daily), \
