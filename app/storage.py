@@ -628,3 +628,14 @@ def save_intraday_session_cache(
             """,
             (ins_code, session_date, *payloads, max(0, int(trades_received))),
         )
+        # Bound local disk growth while retaining enough sessions for repeated scans.
+        connection.execute(
+            """
+            DELETE FROM intraday_session_candles
+            WHERE ins_code=? AND session_date NOT IN (
+                SELECT session_date FROM intraday_session_candles
+                WHERE ins_code=? ORDER BY session_date DESC LIMIT 60
+            )
+            """,
+            (ins_code, ins_code),
+        )
