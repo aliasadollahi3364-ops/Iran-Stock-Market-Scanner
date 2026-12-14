@@ -554,9 +554,10 @@ class TsetmcProvider:
     def get_short_term_timeframes(
         self, symbol: str, sessions: int = 20
     ) -> dict[str, Any]:
-        """Fetch each real trade session once and build 1h and session-anchored 4h bars."""
+        """Build real intraday timeframes, reusing completed session bars from SQLite."""
         from datetime import datetime
         from zoneinfo import ZoneInfo
+        from app.storage import get_intraday_session_cache, save_intraday_session_cache
 
         if isinstance(sessions, bool) or not isinstance(sessions, int) or not 10 <= sessions <= 20:
             raise TsetmcError("Short-term history sessions must be between 10 and 20")
@@ -572,24 +573,27 @@ class TsetmcProvider:
         dates = [item["date"].replace("-", "") for item in daily[-sessions:]]
         if len(dates) < 10:
             raise TsetmcError("Fewer than ten daily sessions are available for short-term history")
+
         tehran_now = datetime.now(ZoneInfo("Asia/Tehran"))
         today = tehran_now.strftime("%Y%m%d")
         current_minute = tehran_now.hour * 60 + tehran_now.minute
+        session_is_complete = current_minute >= 12 * 60 + 30
         fifteen_minute: list[dict[str, Any]] = []
         one_hour: list[dict[str, Any]] = []
         four_hour: list[dict[str, Any]] = []
         trades_total = 0
         sessions_loaded = 0
-        def append_session(date_value: str, trades: list[dict[str, Any]]) -> None:
+
+        def append_bars(
+            date_value: str,
+            bars_15m: list[dict[str, Any]],
+            bars_1h: list[dict[str, Any]],
+            bars_4h: list[dict[str, Any]],
+            trade_count: int,
+        ) -> None:
             nonlocal trades_total, sessions_loaded
-            trades_total += len(trades)
-            bars_15m = self.build_ohlcv(trades, 15)
-            bars_1h = [
-                bar for bar in self.build_ohlcv(trades, 60)
-                if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= 12 * 60 + 30
-            ]
-            bars_4h = self.build_ohlcv(trades, 240)
-            if date_value == today:
+            trades_total += trade_count
+            if date_value == today and not session_is_complete:
                 bars_15m = [
                     bar for bar in bars_15m
                     if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 15 <= current_minute
@@ -598,16 +602,31 @@ class TsetmcProvider:
                     bar for bar in bars_1h
                     if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= current_minute
                 ]
-                bars_4h = [bar for bar in bars_4h if 780 <= current_minute]
+                bars_4h = []
             fifteen_minute.extend({**bar, "date": date_value} for bar in bars_15m)
             one_hour.extend({**bar, "date": date_value} for bar in bars_1h)
             four_hour.extend({**bar, "date": date_value} for bar in bars_4h)
             if bars_1h:
                 sessions_loaded += 1
 
-        # Fetch one session at a time. TSETMC trade-history responses can be
-        # large; serial processing deliberately trades speed for a low RAM peak.
+        # Serial fetching bounds peak memory. Closed sessions are cached as compact
+        # OHLCV bars; raw trade lists are discarded immediately after aggregation.
         for date_value in dates:
+            cache_allowed = date_value != today or session_is_complete
+            cached = (
+                get_intraday_session_cache(instrument["ins_code"], date_value)
+                if cache_allowed else None
+            )
+            if cached is not None:
+                append_bars(
+                    date_value,
+                    cached["candles_15m"],
+                    cached["candles_1h"],
+                    cached["candles_4h"],
+                    cached["trades_received"],
+                )
+                continue
+
             try:
                 trades = self.get_intraday_trades(instrument["ins_code"], date_value)
             except TsetmcError as exc:
@@ -616,8 +635,22 @@ class TsetmcProvider:
                     symbol, date_value, exc,
                 )
                 continue
-            append_session(date_value, trades)
+
+            bars_15m = self.build_ohlcv(trades, 15)
+            bars_1h = [
+                bar for bar in self.build_ohlcv(trades, 60)
+                if int(bar["time"][:2]) * 60 + int(bar["time"][3:]) + 60 <= 12 * 60 + 30
+            ]
+            bars_4h = self.build_ohlcv(trades, 240)
+            trade_count = len(trades)
+            if cache_allowed:
+                save_intraday_session_cache(
+                    instrument["ins_code"], date_value,
+                    bars_15m, bars_1h, bars_4h, trade_count,
+                )
+            append_bars(date_value, bars_15m, bars_1h, bars_4h, trade_count)
             del trades
+
         fifteen_minute.sort(key=lambda item: (item["date"], item["time"]))
         one_hour.sort(key=lambda item: (item["date"], item["time"]))
         four_hour.sort(key=lambda item: (item["date"], item["time"]))
@@ -631,12 +664,13 @@ class TsetmcProvider:
             raise TsetmcError(f"Only {len(four_hour)} completed real 4h session candles were returned; at least 20 are required")
         return {
             "status": "connected",
-            "source": "TSETMC individual trades",
+            "source": "TSETMC individual trades with SQLite completed-session cache",
             "symbol": instrument["symbol"],
             "name": instrument["name"],
             "requested_sessions": sessions,
             "sessions_loaded": sessions_loaded,
             "trades_received": trades_total,
+            "cache_enabled": True,
             "fifteen_minute": {
                 "timeframe": "15m",
                 "candles_count": len(fifteen_minute),
@@ -649,8 +683,9 @@ class TsetmcProvider:
                 "candles": four_hour,
                 "bar_definition": "09:00-13:00 Tehran session-anchored four-hour bar",
             },
-            "note": "Both timeframes use real individual trades; 4h session bars complete at 13:00 Tehran time.",
+            "note": "Only real individual trades are aggregated. Completed sessions are cached; current incomplete session is never cached.",
         }
+
     def get_intraday_candles(
         self, symbol: str, date_yyyymmdd: str, interval_minutes: int = 15
     ) -> dict[str, Any]:
