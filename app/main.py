@@ -556,7 +556,7 @@ async def diagnostic_job_worker_loop() -> None:
 
 
 @app.get("/short-term-entry-check")
-async def short_term_entry_check(symbol: str, intraday_sessions: int = 20) -> dict:
+def short_term_entry_check(symbol: str, intraday_sessions: int = 20) -> dict:
     """Persist a read-only diagnostic and let the single background worker process it."""
     if not settings.tsetmc_enabled:
         raise HTTPException(status_code=503, detail="TSETMC provider is disabled")
