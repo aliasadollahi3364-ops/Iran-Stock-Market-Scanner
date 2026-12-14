@@ -32,6 +32,7 @@ app = FastAPI(title=settings.app_name, version="0.4.0")
 selection_scheduler_task: asyncio.Task | None = None
 official_news_scheduler_task: asyncio.Task | None = None
 short_term_jobs: dict[str, dict] = {}
+short_term_job_tasks: dict[str, asyncio.Task] = {}
 
 
 class WatchlistRequest(BaseModel):
@@ -573,7 +574,9 @@ async def short_term_entry_check(symbol: str, intraday_sessions: int = 20) -> di
         "symbol": symbol,
         "intraday_sessions": intraday_sessions,
     }
-    asyncio.create_task(_run_short_term_entry_job(job_id, symbol, intraday_sessions))
+    task = asyncio.create_task(_run_short_term_entry_job(job_id, symbol, intraday_sessions))
+    short_term_job_tasks[job_id] = task
+    task.add_done_callback(lambda completed, key=job_id: short_term_job_tasks.pop(key, None))
     return {
         "status": "queued",
         "job_id": job_id,
