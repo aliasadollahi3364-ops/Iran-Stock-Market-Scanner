@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import uuid
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -23,6 +24,8 @@ from app.news_scheduler import official_news_scheduler_loop
 from app.official_news import get_recent_official_news, poll_configured_official_feeds
 from app.fundamentals import analyze_fundamentals
 from app.codal_client import fetch_latest_normalized_statement, CodalError
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.4.0")
