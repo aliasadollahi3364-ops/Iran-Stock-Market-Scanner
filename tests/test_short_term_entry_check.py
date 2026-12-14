@@ -39,7 +39,7 @@ class ShortTermEntryCheckTests(unittest.TestCase):
                  "signals_created": 0,
                  "trading_enabled": False,
              }):
-            result = main.short_term_entry_check("TEST", 20)
+            result = main._compute_short_term_entry_check("TEST", 20)
         self.assertTrue(result["entry_ready"])
         self.assertEqual(result["status"], "entry_ready")
         self.assertTrue(result["confluence"]["aligned"])
