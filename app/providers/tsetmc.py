@@ -577,7 +577,7 @@ class TsetmcProvider:
         tehran_now = datetime.now(ZoneInfo("Asia/Tehran"))
         today = tehran_now.strftime("%Y%m%d")
         current_minute = tehran_now.hour * 60 + tehran_now.minute
-        session_is_complete = current_minute >= 12 * 60 + 30
+        session_is_complete = current_minute >= 13 * 60
         fifteen_minute: list[dict[str, Any]] = []
         one_hour: list[dict[str, Any]] = []
         four_hour: list[dict[str, Any]] = []
