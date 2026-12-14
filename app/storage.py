@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from pathlib import Path
 from app.config import get_settings
@@ -132,6 +133,30 @@ def initialize() -> None:
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (symbol, tranche)
             )
+            """
+        )
+
+
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS diagnostic_jobs (
+                job_id TEXT PRIMARY KEY,
+                job_type TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                intraday_sessions INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued',
+                result_json TEXT,
+                error TEXT,
+                error_type TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_diagnostic_jobs_queue
+            ON diagnostic_jobs(job_type, status, created_at)
             """
         )
 
@@ -419,3 +444,121 @@ def evaluate_open_signals(symbol: str, price_rial: float) -> list[dict]:
                         (row["id"],),
                     )
     return events
+
+
+def create_diagnostic_job(job_id: str, symbol: str, sessions: int) -> dict:
+    """Persist a read-only diagnostic request without touching demo trading data."""
+    with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        active = connection.execute(
+            """
+            SELECT job_id, status FROM diagnostic_jobs
+            WHERE job_type='short_term_entry' AND symbol=? AND intraday_sessions=?
+              AND status IN ('queued','running')
+            ORDER BY created_at LIMIT 1
+            """,
+            (symbol, sessions),
+        ).fetchone()
+        if active is not None:
+            return {"created": False, "job_id": active["job_id"], "status": active["status"]}
+        connection.execute(
+            """
+            INSERT INTO diagnostic_jobs
+                (job_id, job_type, symbol, intraday_sessions, status)
+            VALUES (?, 'short_term_entry', ?, ?, 'queued')
+            """,
+            (job_id, symbol, sessions),
+        )
+    return {"created": True, "job_id": job_id, "status": "queued"}
+
+
+def recover_diagnostic_jobs() -> int:
+    """Requeue jobs interrupted by a process restart; completed history is preserved."""
+    with connect() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE diagnostic_jobs
+            SET status='queued', updated_at=CURRENT_TIMESTAMP
+            WHERE job_type='short_term_entry' AND status='running'
+            """
+        )
+        return cursor.rowcount
+
+
+def claim_next_diagnostic_job() -> dict | None:
+    """Atomically claim one job; the single app worker keeps TSETMC load bounded."""
+    with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            """
+            SELECT job_id, symbol, intraday_sessions
+            FROM diagnostic_jobs
+            WHERE job_type='short_term_entry' AND status='queued'
+            ORDER BY created_at, rowid LIMIT 1
+            """
+        ).fetchone()
+        if row is None:
+            return None
+        connection.execute(
+            """
+            UPDATE diagnostic_jobs
+            SET status='running', updated_at=CURRENT_TIMESTAMP
+            WHERE job_id=? AND status='queued'
+            """,
+            (row["job_id"],),
+        )
+        return dict(row)
+
+
+def finish_diagnostic_job(
+    job_id: str,
+    *,
+    status: str,
+    result: dict | None = None,
+    error: str | None = None,
+    error_type: str | None = None,
+) -> None:
+    if status not in ("completed", "failed"):
+        raise ValueError("Diagnostic job terminal status must be completed or failed")
+    result_json = json.dumps(result, ensure_ascii=False, allow_nan=False) if result is not None else None
+    with connect() as connection:
+        connection.execute(
+            """
+            UPDATE diagnostic_jobs
+            SET status=?, result_json=?, error=?, error_type=?, updated_at=CURRENT_TIMESTAMP
+            WHERE job_id=?
+            """,
+            (status, result_json, error, error_type, job_id),
+        )
+
+
+def get_diagnostic_job(job_id: str) -> dict | None:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT job_id, status, symbol, intraday_sessions, result_json,
+                   error, error_type, created_at, updated_at
+            FROM diagnostic_jobs WHERE job_id=?
+            """,
+            (job_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    result_json = item.pop("result_json")
+    item["result"] = json.loads(result_json) if result_json else None
+    return item
+
+
+def get_active_diagnostic_job(symbol: str, sessions: int) -> dict | None:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT job_id, status FROM diagnostic_jobs
+            WHERE job_type='short_term_entry' AND symbol=? AND intraday_sessions=?
+              AND status IN ('queued','running')
+            ORDER BY created_at LIMIT 1
+            """,
+            (symbol, sessions),
+        ).fetchone()
+    return dict(row) if row is not None else None
